@@ -1,0 +1,410 @@
+diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
+index 85b266d..9b501c1 100644
+--- a/autotests/integration/lockscreen.cpp
++++ b/autotests/integration/lockscreen.cpp
+@@ -8,11 +8,14 @@
+ */
+ #include "kwin_wayland_test.h"
+ 
++#include "backends/virtual/virtual_egl_backend.h"
+ #include "compositor.h"
+ #include "core/output.h"
+ #include "core/renderbackend.h"
++#include "cursor.h"
+ #include "effect/effecthandler.h"
+ #include "pointer_input.h"
++#include "scene/workspacescene.h"
+ #include "screenedge.h"
+ #include "wayland/display.h"
+ #include "wayland/keyboard.h"
+@@ -37,7 +40,9 @@
+ #include <KGlobalAccel>
+ 
+ #include <QAction>
++#include <QScopeGuard>
+ #include <QSignalSpy>
++#include <QSocketNotifier>
+ 
+ #include <linux/input.h>
+ 
+@@ -54,6 +59,7 @@ private Q_SLOTS:
+     void init();
+     void cleanup();
+     void testStackingOrder();
++    void testWallpaperHandoff();
+     void testPointer();
+     void testPointerButton();
+     void testPointerAxis();
+@@ -248,6 +254,70 @@ void LockScreenTest::testStackingOrder()
+     UNLOCK;
+ }
+ 
++void LockScreenTest::testWallpaperHandoff()
++{
++    effects->unloadAllEffects();
++    Cursors::self()->hideCursor();
++    const auto restoreCursor = qScopeGuard([] {
++        Cursors::self()->showCursor();
++    });
++
++    auto desktop = showWindow();
++    QVERIFY(desktop.window);
++    auto *scene = effects->scene();
++    const auto outputs = workspace()->outputs();
++    const QColor wallpaper(36, 86, 135);
++    QImage image(outputs[0]->pixelSize(), QImage::Format_RGB32);
++    image.fill(wallpaper);
++    scene->setLockWallpaper(outputs[0], image);
++
++    const auto cleanup = qScopeGuard([&] {
++        scene->clearLockWallpapers();
++        if (waylandServer()->isScreenLocked()) {
++            unlock();
++        }
++    });
++
++    // Hold back Wayland requests in this test compositor so the real greeter
++    // cannot map until after we've checked the first locked scene.
++    auto *dispatch = waylandServer()->display()->findChild<QSocketNotifier *>();
++    QVERIFY(dispatch);
++    dispatch->setEnabled(false);
++    const auto resume = qScopeGuard([dispatch] {
++        dispatch->setEnabled(true);
++    });
++
++    const auto pixel = [](LogicalOutput *output) -> QColor {
++        const auto layers = Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput());
++        if (layers.isEmpty() || !effects->makeOpenGLContextCurrent()) {
++            return {};
++        }
++        const auto layer = static_cast<VirtualEglLayer *>(layers.front());
++        const auto texture = layer->texture();
++        return texture ? texture->toImage().pixelColor(10, 10) : QColor();
++    };
++
++    desktop.window->move(outputs[0]->geometry().topLeft());
++    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));
++
++    LOCK;
++    QTRY_COMPARE(pixel(outputs[0]), wallpaper);
++    QTRY_COMPARE(pixel(outputs[1]), QColor(Qt::black));
++
++    QSignalSpy greeterAdded(workspace(), &Workspace::windowAdded);
++    const auto flush = connect(qGuiApp->eventDispatcher(), &QAbstractEventDispatcher::awake, waylandServer()->display(), &Display::flush);
++    const auto disconnectFlush = qScopeGuard([flush] {
++        disconnect(flush);
++    });
++    dispatch->setEnabled(true);
++    QVERIFY(greeterAdded.wait());
++    QVERIFY(greeterAdded.first().first().value<Window *>()->isLockScreen());
++    QTRY_VERIFY(pixel(outputs[0]).isValid() && pixel(outputs[0]) != wallpaper && pixel(outputs[0]) != QColor(Qt::black));
++
++    UNLOCK;
++    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));
++}
++
+ void LockScreenTest::testPointer()
+ {
+     std::unique_ptr<KWayland::Client::Pointer> pointer(m_seat->createPointer());
+diff --git a/src/dbusinterface.cpp b/src/dbusinterface.cpp
+index 6110ddf..c11caf7 100644
+--- a/src/dbusinterface.cpp
++++ b/src/dbusinterface.cpp
+@@ -18,6 +18,12 @@
+ #include "core/output.h"
+ #include "core/renderbackend.h"
+ #include "debug_console.h"
++#include "effect/effecthandler.h"
++#include "layershellv1window.h"
++#include "scene/workspacescene.h"
++#include "wayland/clientconnection.h"
++#include "wayland/surface.h"
++#include "wayland_server.h"
+ #include "kwinadaptor.h"
+ #include "main.h"
+ #include "placement.h"
+@@ -31,6 +37,9 @@
+ 
+ // Qt
+ #include <QDBusConnection>
++#include <QDBusConnectionInterface>
++#include <QDBusServiceWatcher>
++#include <QFileInfo>
+ #include <QOpenGLContext>
+ 
+ namespace KWin
+@@ -49,6 +58,15 @@ DBusInterface::DBusInterface(QObject *parent)
+                  Workspace::self(), SLOT(slotReloadConfig()));
+ 
+     connect(Workspace::self(), &Workspace::showingDesktopChanged, this, &DBusInterface::onShowingDesktopChanged);
++
++    if (!qEnvironmentVariableIsEmpty("KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL")) {
++        auto *watcher = new QDBusServiceWatcher(QStringLiteral("org.kde.plasmashell"), dbus, QDBusServiceWatcher::WatchForOwnerChange, this);
++        connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [](const QString &, const QString &oldOwner, const QString &) {
++            if (!oldOwner.isEmpty() && effects) {
++                effects->scene()->clearLockWallpapers();
++            }
++        });
++    }
+ }
+ 
+ DBusInterface::~DBusInterface()
+@@ -81,6 +99,64 @@ QString DBusInterface::activeOutputName()
+     return Workspace::self()->activeOutput()->name();
+ }
+ 
++void DBusInterface::setExperimentalLockWallpaper(const QString &outputName, int width, int height, const QByteArray &rgb32)
++{
++    const QString shell = QFileInfo(qEnvironmentVariable("KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL")).canonicalFilePath();
++    if (shell.isEmpty() || !waylandServer() || waylandServer()->isScreenLocked() || !effects) {
++        return;
++    }
++    if (!calledFromDBus()) {
++        qCDebug(KWIN_CORE) << "Ignoring lock wallpaper without a D-Bus sender";
++        return;
++    }
++
++    auto *bus = QDBusConnection::sessionBus().interface();
++    const QString sender = message().service();
++    if (!bus || sender.isEmpty() || bus->serviceOwner(QStringLiteral("org.kde.plasmashell")).value() != sender) {
++        qCDebug(KWIN_CORE) << "Ignoring lock wallpaper from a different D-Bus owner";
++        return;
++    }
++
++    const auto outputs = workspace()->outputs();
++    const auto it = std::ranges::find(outputs, outputName, &LogicalOutput::name);
++    if (it == outputs.end() || (*it)->isPlaceholder()) {
++        qCDebug(KWIN_CORE) << "Ignoring lock wallpaper for unknown output" << outputName;
++        return;
++    }
++    auto *output = *it;
++    if (rgb32.isEmpty()) {
++        effects->scene()->setLockWallpaper(output, QImage());
++        return;
++    }
++
++    // Only accept the shell that owns the mapped desktop on this output.
++    const auto clientPid = bus->servicePid(sender);
++    if (!clientPid.isValid() || clientPid.value() == 0
++        || !std::ranges::any_of(workspace()->windows(), [output, &clientPid, &shell](Window *window) {
++               auto *desktop = qobject_cast<LayerShellV1Window *>(window);
++               if (!desktop || !desktop->isDesktop() || desktop->output() != output || !desktop->readyForPainting()) {
++                   return false;
++               }
++               const auto *client = desktop->surface()->client();
++               return !client->isSandboxed() && client->processId() == pid_t(clientPid.value())
++                   && client->executablePath() == shell;
++           })) {
++        qCDebug(KWIN_CORE) << "Ignoring lock wallpaper without a matching mapped shell desktop on" << outputName;
++        return;
++    }
++
++    const QSize pixelSize = (QSizeF(output->geometry().size()) * output->scale()).toSize();
++    if (width <= 0 || height <= 0 || width > 8192 || height > 8192
++        || pixelSize != QSize(width, height)
++        || qsizetype(width) * height * 4 != rgb32.size() || rgb32.size() > 40 * 1024 * 1024) {
++        qCDebug(KWIN_CORE) << "Ignoring lock wallpaper with invalid dimensions on" << outputName;
++        return;
++    }
++    const QImage image(reinterpret_cast<const uchar *>(rgb32.constData()), width, height, QImage::Format_RGB32);
++    effects->scene()->setLockWallpaper(output, image.copy());
++    qCDebug(KWIN_CORE) << "Cached experimental lock wallpaper for" << outputName;
++}
++
+ int DBusInterface::currentDesktop()
+ {
+     return VirtualDesktopManager::self()->current();
+diff --git a/src/dbusinterface.h b/src/dbusinterface.h
+index ebabdef..f8e27d5 100644
+--- a/src/dbusinterface.h
++++ b/src/dbusinterface.h
+@@ -58,6 +58,7 @@ public Q_SLOTS: // METHODS
+     bool setCurrentDesktop(int desktop);
+     QString supportInformation();
+     QString activeOutputName();
++    void setExperimentalLockWallpaper(const QString &outputName, int width, int height, const QByteArray &rgb32);
+     Q_NOREPLY void showDebugConsole();
+ 
+     /**
+diff --git a/src/org.kde.KWin.xml b/src/org.kde.KWin.xml
+index b073a71..fecd55c 100644
+--- a/src/org.kde.KWin.xml
++++ b/src/org.kde.KWin.xml
+@@ -24,6 +24,12 @@
+     <method name="activeOutputName">
+         <arg type="s" direction="out"/>
+     </method>
++    <method name="setExperimentalLockWallpaper">
++        <arg name="outputName" type="s" direction="in"/>
++        <arg name="width" type="i" direction="in"/>
++        <arg name="height" type="i" direction="in"/>
++        <arg name="rgb32" type="ay" direction="in"/>
++    </method>
+     <method name="showDebugConsole"/>
+     <method name="replace"/>
+     <method name="queryWindowInfo">
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 868edeb..00e4f33 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -69,6 +69,7 @@
+ #include "scene/backgroundeffectitem.h"
+ #include "scene/decorationitem.h"
+ #include "scene/dndiconitem.h"
++#include "scene/imageitem.h"
+ #include "scene/itemrenderer.h"
+ #include "scene/rootitem.h"
+ #include "scene/surfaceitem.h"
+@@ -101,6 +102,18 @@ WorkspaceScene::WorkspaceScene()
+         setGeometry(workspace()->geometry());
+     });
+ 
++    connect(workspace(), &Workspace::outputsChanged, this, &WorkspaceScene::clearLockWallpapers);
++    connect(workspace(), &Workspace::windowRemoved, this, [this](Window *window) {
++        if (window->isDesktop()) {
++            setLockWallpaper(window->output(), QImage());
++        }
++    });
++    connect(waylandServer(), &WaylandServer::lockStateChanged, this, [this] {
++        if (!m_lockWallpapers.empty()) {
++            addRepaintFull();
++        }
++    });
++
+     connect(waylandServer()->seat(), &SeatInterface::dragStarted, this, &WorkspaceScene::createDndIconItem);
+     connect(waylandServer()->seat(), &SeatInterface::dragEnded, this, &WorkspaceScene::destroyDndIconItem);
+ 
+@@ -137,6 +150,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
+     releaseResources(device, m_containerItem.get());
+     releaseResources(device, m_overlayItem.get());
+     releaseResources(device, m_cursorItem.get());
++    for (const auto &entry : m_lockWallpapers) {
++        releaseResources(device, entry.second.get());
++    }
+ 
+     m_renderers.erase(device);
+ }
+@@ -189,6 +205,56 @@ Item *WorkspaceScene::cursorItem() const
+     return m_cursorItem.get();
+ }
+ 
++void WorkspaceScene::setLockWallpaper(LogicalOutput *output, const QImage &image)
++{
++    if (image.isNull()) {
++        if (m_lockWallpapers.erase(output) && waylandServer()->isScreenLocked()) {
++            addRepaintFull();
++        }
++        return;
++    }
++
++    auto &item = m_lockWallpapers[output];
++    if (!item) {
++        item = std::make_unique<ImageItem>();
++    }
++    item->setPosition(output->geometry().topLeft());
++    item->setSize(output->geometry().size());
++    item->setImage(image);
++
++    // Warm the primary renderer while the session is still unlocked.
++    if (auto *primary = renderer(Compositor::self()->primaryDevice()); primary && effects->makeOpenGLContextCurrent()) {
++        static_cast<Item *>(item.get())->preprocess(primary);
++    }
++}
++
++void WorkspaceScene::clearLockWallpapers()
++{
++    if (!m_lockWallpapers.empty()) {
++        m_lockWallpapers.clear();
++        addRepaintFull();
++    }
++}
++
++ImageItem *WorkspaceScene::lockWallpaper() const
++{
++    if (!waylandServer()->isScreenLocked()) {
++        return nullptr;
++    }
++    const auto it = m_lockWallpapers.find(painted_screen);
++    return it == m_lockWallpapers.end() ? nullptr : it->second.get();
++}
++
++bool WorkspaceScene::paintLockWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region, ItemRenderer *renderer)
++{
++    // This is an image, not a window, and never participates in focus or hit testing.
++    if (auto *item = lockWallpaper(); item && !region.isEmpty()) {
++        const auto never = [](Item *) { return false; };
++        return renderer->renderItem(target, viewport, item, 0, region, WindowPaintData{}, never, never);
++    }
++    return true;
++}
++
+ struct ClipCorner
+ {
+     RectF box;
+@@ -412,7 +478,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
+     // as the highest priority item for an overlay, since its responsiveness
+     // is especially noticeable to users.
+ 
+-    if (effects->blocksDirectScanout()) {
++    if (lockWallpaper() || effects->blocksDirectScanout()) {
+         return {containerItem()};
+     }
+ 
+@@ -738,6 +804,9 @@ bool WorkspaceScene::paintGenericScreen(const RenderTarget &renderTarget, const
+ {
+     auto &renderer = m_renderers[painted_delegate->renderDevice()];
+     renderer->renderBackground(renderTarget, viewport, Region::infinite());
++    if (!paintLockWallpaper(renderTarget, viewport, viewport.deviceRect(), renderer.get())) {
++        return false;
++    }
+ 
+     for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
+         if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
+@@ -779,6 +848,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+     }
+ 
+     renderer->renderBackground(renderTarget, viewport, visible);
++    if (!paintLockWallpaper(renderTarget, viewport, visible, renderer.get())) {
++        return false;
++    }
+ 
+     for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
+         if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
+diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
+index 21d56df..ab285b6 100644
+--- a/src/scene/workspacescene.h
++++ b/src/scene/workspacescene.h
+@@ -19,6 +19,7 @@ class DragAndDropIconItem;
+ class EffectWindow;
+ class EglContext;
+ class Item;
++class ImageItem;
+ class WindowItem;
+ class WindowPaintData;
+ class CursorItem;
+@@ -37,6 +38,9 @@ public:
+     Item *overlayItem() const;
+     Item *cursorItem() const;
+ 
++    void setLockWallpaper(LogicalOutput *output, const QImage &image);
++    void clearLockWallpapers();
++
+     void attachRenderer(RenderDevice *device, std::unique_ptr<ItemRenderer> &&renderer) override;
+     void detachRenderer(RenderDevice *device) override;
+ 
+@@ -116,12 +120,15 @@ private:
+     void createDndIconItem();
+     void destroyDndIconItem();
+     void updateCursor();
++    ImageItem *lockWallpaper() const;
++    [[nodiscard]] bool paintLockWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region, ItemRenderer *renderer);
+ 
+     PaintContext m_paintContext;
+     std::unique_ptr<Item> m_containerItem;
+     std::unique_ptr<Item> m_overlayItem;
+     std::unique_ptr<DragAndDropIconItem> m_dndIcon;
+     std::unique_ptr<CursorItem> m_cursorItem;
++    std::unordered_map<LogicalOutput *, std::unique_ptr<ImageItem>> m_lockWallpapers;
+     bool m_layerDebugging = false;
+ };
+ 

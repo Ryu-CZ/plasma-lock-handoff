@@ -46,7 +46,7 @@ If Nano is built into a local prefix, add its `share` directory to
 root to `QML_IMPORT_PATH` first. Configure CMake with `CMAKE_PREFIX_PATH`
 pointing at a local dependency prefix if the protocols aren't installed system-wide.
 
-## Results and next boundary
+## Plasma-side results
 
 Both targets built on CachyOS with Qt 6.12. Both selected tests passed. The new
 test loads two desktop views, a color wallpaper and a two-tone image wallpaper.
@@ -54,9 +54,40 @@ It checks that a red scene item covers each wallpaper in the composed desktop
 but is absent from the wallpaper readback; it also checks image placement and
 frame dimensions. No distro packages or live-session settings were changed.
 
-Next: establish a dedicated Plasma-to-KWin handoff for already-rendered,
-wallpaper-only buffers. Prototype with static wallpapers first. Test that the
-compositor retains only a valid buffer for the matching output, rejects a
-stale or incompatible buffer, and never lifts its locked visibility or input
-filter. Test the actual order of presented frames with the greeter delayed.
-This patch does not implement any of those compositor behaviors.
+## Experimental KWin integration
+
+On top of the readback patch, apply
+[Plasma wallpaper publisher](patches/plasma-workspace-6.8.3-publish-lock-wallpaper.patch).
+Apply the [KWin patch](patches/kwin-6.8.3-lock-wallpaper.patch) to KWin tag
+`v6.8.3` (`3e528155`). Build both from source; do not install either into your
+running session.
+
+```sh
+cmake --build workspace-build --target plasmashell
+cmake -S kwin -B kwin-build -G Ninja -DBUILD_TESTING=ON
+cmake --build kwin-build --target kwin_wayland testLockScreen
+bash prototype/test-integration.sh "$PWD/kwin-build/bin" "$PWD/workspace-build/bin/plasmashell"
+```
+
+The script runs KWin's virtual framebuffer tests, then starts both patched
+binaries on a private session bus with temporary configuration and no access
+to the real system bus. It uses `kwriteconfig6`, `gdbus`, and the installed
+ActivityManager service. It does not install packages or start a host lock.
+
+- The framebuffer test shows a blue desktop window before lock, wallpaper
+  instead of that window while the real greeter is held back, black on an
+  uncached output, greeter pixels after release, and the desktop after unlock.
+  The upstream keyboard and lock stacking tests passed too.
+- Patched Plasma published frames for both virtual outputs. KWin rejected a
+  request to clear the cache from a different D-Bus owner.
+- The prototype is opt-in: Plasma checks `PLASMA_EXPERIMENTAL_LOCK_WALLPAPER=1`;
+  KWin requires `KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL` to name the approved
+  shell executable. It checks the bus owner, Wayland client, executable and
+  output dimensions before copying a frame. It does not allow normal desktop
+  windows or input through the lock filter.
+- Static image and color wallpapers are the initial scope. This uses a
+  bounded copy, not zero-copy GPU sharing. The greeter covers the cached image
+  through normal composition; if the greeter itself supplies an opaque black
+  startup frame, it can still be visible. No guarantee is made about every
+  presented frame or live multi-GPU displays. Unlock still uses stock KWin
+  behavior.

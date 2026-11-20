@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -eu
+
+if [[ $# != 2 ]]; then
+    echo "Usage: $0 <KWin build bin directory> <patched plasmashell binary>" >&2
+    exit 2
+fi
+kwin_bin=$(realpath -- "$1")
+export KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL
+KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL=$(realpath -- "$2")
+test -x "$kwin_bin/kwin_wayland"
+test -x "$kwin_bin/testLockScreen"
+test -x "$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL"
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -m 700 "$tmp"/{runtime,config,cache,data,state,services}
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config"
+export XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state"
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" XDG_CURRENT_DESKTOP=KDE
+export QT_NO_XDG_DESKTOP_PORTAL=1 QT_FORCE_STDERR_LOGGING=1
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SESSION_MANAGER
+ulimit -c 0
+
+# Use an intentionally non-black greeter background for framebuffer assertions.
+kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.color
+kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.color --group General --key Color 111,58,130
+timeout -k 3 25 dbus-run-session -- "$kwin_bin/testLockScreen" testWallpaperHandoff testKeyboard testStackingOrder
+
+# Allow only the service Plasma needs to load its desktop in the transport test.
+cp /usr/share/dbus-1/services/org.kde.ActivityManager.service "$tmp/services/"
+printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
+    "<servicedir>$tmp/services</servicedir>" \
+    '<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>' >"$tmp/dbus.conf"
+
+export PLASMA_EXPERIMENTAL_LOCK_WALLPAPER=1 QT_LOGGING_RULES='kwin_core.debug=true'
+export HANDOFF_LOG="$tmp/kwin.log"
+cat >"$tmp/session" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+test "${WAYLAND_DISPLAY##*/}" = lock-wallpaper-smoke
+QT_QPA_PLATFORM=offscreen dbus-update-activation-environment QT_QPA_PLATFORM
+QT_QPA_PLATFORM=wayland "$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL" --no-respawn &
+shell=$!
+trap 'kill "$shell" 2>/dev/null || :; wait "$shell" || :' EXIT
+
+for ((i=0; i<50; i++)); do
+    if grep -Fq 'Cached experimental lock wallpaper for "Virtual-0"' "$HANDOFF_LOG" &&
+       grep -Fq 'Cached experimental lock wallpaper for "Virtual-1"' "$HANDOFF_LOG"; then
+        # A different bus owner must not be able to invalidate the cache.
+        gdbus call --session --dest org.kde.KWin --object-path /KWin \
+            --method org.kde.KWin.setExperimentalLockWallpaper Virtual-0 0 0 '[]'
+        grep -Fq 'Ignoring lock wallpaper from a different D-Bus owner' "$HANDOFF_LOG"
+        touch "$HOME/transport-passed"
+        exit 0
+    fi
+    sleep 0.2
+done
+exit 1
+EOF
+chmod +x "$tmp/session"
+
+timeout -k 3 20 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
+    --virtual --socket lock-wallpaper-smoke --width 800 --height 600 --output-count 2 \
+    --no-kactivities --exit-with-session "$tmp/session" >"$HANDOFF_LOG" 2>&1 || {
+    tail -45 "$HANDOFF_LOG" >&2
+    exit 1
+}
+if [[ ! -f "$tmp/transport-passed" ]]; then
+    tail -45 "$HANDOFF_LOG" >&2
+    exit 1
+fi
+grep -E 'Cached experimental lock wallpaper|Ignoring lock wallpaper from a different D-Bus owner' "$HANDOFF_LOG"
