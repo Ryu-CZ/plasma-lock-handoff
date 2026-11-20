@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plasma: wallpaper-only lock handoff</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 76ch; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui; }
+pre { overflow-x: auto; border: 1px solid GrayText; border-radius: .5rem; padding: 1rem; line-height: 1.5; }
+</style>
+<main>
+<h1>Plasma: wallpaper-only lock handoff</h1>
+<p><strong>Design proposal · Wayland · not implemented</strong></p>
+<p>When you press <kbd>Meta</kbd>+<kbd>L</kbd>, hide all desktop UI but keep the wallpaper already on screen. Once the lock screen has a complete frame ready, switch directly to it. The wallpaper-only moment looks like Peek at Desktop, but does not invoke that feature or expose the desktop surface.</p>
+<h2>Who does what</h2>
+<pre>
+Plasma Shell ── already-rendered wallpaper-only frame ──▶ KWin
+                                                          │
+KScreenLocker ── lock lifecycle / authentication result ──▶│
+      │                                                   │
+      └── starts greeter ──▶ Greeter ── frame commit ──────▶│
+                                                          ▼
+                                          KWin presents to each output
+</pre>
+<p>These arrows describe proposed responsibilities, not existing IPC APIs. Plasma supplies wallpaper pixels without icons, widgets or panels. KWin owns what is displayed and where input goes. KScreenLocker and its greeter own the lock UI and authentication.</p>
+<h2>Lock sequence</h2>
+<pre>
+Before lock     Plasma → KWin: retain a wallpaper-only frame per output
+Meta+L          Shortcut → locker/compositor: request lock
+Immediately     KWin: fence desktop input and exclude desktop surfaces
+Next repaint    KWin → output: wallpaper only (black if no safe frame)
+In parallel     KScreenLocker → greeter: start or activate
+Frame ready     Greeter → KWin: commit lock frame
+Next repaint    KWin → output: replace wallpaper with the greeter
+</pre>
+<p>KWin switches only when a complete greeter frame can be presented on that output. A process-start signal or frame commit alone is not enough. A slow or crashed greeter never brings the desktop back. There is no 250 ms grace period for desktop visibility: keep showing the safe wallpaper while waiting, or black if no safe frame is available.</p>
+<h2>Unlock sequence</h2>
+<pre>
+User → greeter → KScreenLocker: authenticate
+On success      Locker → KWin: authorize unlock
+While waiting   KWin → output: retain the last lock frame
+Desktop ready   KWin → output: present desktop directly
+                KWin: restore desktop input as part of the handoff
+</pre>
+<h2>First prototype question</h2>
+<p>Does Plasma already expose wallpaper-only pixels separately from desktop UI? If so, reuse that render output. If not, prototype a dedicated wallpaper-only layer or retained render target produced by Plasma while the session is active. Do not sample the composed desktop, start another wallpaper renderer at lock time, or load a separate lock wallpaper. A frozen last frame is fine for animated wallpaper.</p>
+<h2>What success looks like</h2>
+<ul>
+<li>With a ready wallpaper frame, the next repaint after locking contains only that wallpaper, at the same position and scale. No intervening black frame before the greeter appears.</li>
+<li>With a delayed or crashed greeter, desktop input stays blocked and no windows, panels, icons, widgets or notifications are shown.</li>
+<li>With no safe wallpaper frame, including on a newly connected output, show black rather than exposing desktop content.</li>
+<li>After successful authentication, transition from the lock frame directly to the desktop. Failed authentication leaves the session locked.</li>
+<li>Verify frame order and input routing in nested KWin, including multiple outputs and a deliberately delayed greeter, before testing on a live session.</li>
+</ul>
+</main>
