@@ -10,7 +10,7 @@ pre { overflow-x: auto; border: 1px solid GrayText; border-radius: .5rem; paddin
 </style>
 <main>
 <h1>Plasma: wallpaper-only lock handoff</h1>
-<p><strong>Design proposal · Wayland · not implemented</strong></p>
+<p><strong>Wayland design proposal · visual prototype available · not integrated into Plasma</strong></p>
 <p>When you press <kbd>Meta</kbd>+<kbd>L</kbd>, hide all desktop UI but keep the wallpaper already on screen. Once the lock screen has a complete frame ready, switch directly to it. The wallpaper-only moment looks like Peek at Desktop, but does not invoke that feature or expose the desktop surface.</p>
 <h2>Who does what</h2>
 <pre>
@@ -42,8 +42,19 @@ While waiting   KWin → output: retain the last lock frame
 Desktop ready   KWin → output: present desktop directly
                 KWin: restore desktop input as part of the handoff
 </pre>
-<h2>First prototype question</h2>
-<p>Does Plasma already expose wallpaper-only pixels separately from desktop UI? If so, reuse that render output. If not, prototype a dedicated wallpaper-only layer or retained render target produced by Plasma while the session is active. Do not sample the composed desktop, start another wallpaper renderer at lock time, or load a separate lock wallpaper. A frozen last frame is fine for animated wallpaper.</p>
+<h2>Prototype: try the visual handoff</h2>
+<pre>qml6 -platform wayland prototype/Demo.qml
+bash prototype/test-nested.sh</pre>
+<p>The demo uses synthetic wallpaper on two simulated outputs. Click <strong>Simulate lock</strong>, then mark each output's greeter ready independently. It shows the same pre-rendered Qt Quick texture with the desktop UI removed until that output's greeter replaces it. This is not a locker and does not change any desktop settings.</p>
+<p>The pixel test passed on Qt 6.12 with KWin 6.8.3's virtual backend and a private session bus. It checks UI removal, retained wallpaper while the source changes, independent readiness and the black fallback when the cache is empty. These are rendered client snapshots, not assertions about every scanout frame, input isolation or the real unlock path.</p>
+<h2>Integration notes from Plasma 6.8.3</h2>
+<ul>
+<li><a href="https://github.com/KDE/libplasma/blob/v6.8.3/src/plasmaquick/plasmoid/containmentitem.cpp#L745">Libplasma's containment</a> creates a separate <code>WallpaperItem</code> before the desktop view composites it with applets. <a href="https://github.com/KDE/plasma-workspace/blob/v6.8.3/shell/desktopview.cpp#L37">Plasma's DesktopView</a> is a <code>ContainmentView</code>. Capture or export from the wallpaper item, not the desktop window. A frozen last frame is fine for animated wallpaper.</li>
+<li><a href="https://github.com/KDE/kscreenlocker/blob/v6.8.3/ksldapp.cpp#L320">KScreenLocker</a> changes the lock state and starts the greeter. <a href="https://github.com/KDE/kwin/blob/v6.8.3/src/wayland_server.cpp#L609">KWin</a> supplies a dedicated Wayland connection and relays state changes. <a href="https://github.com/KDE/kwin/blob/v6.8.3/src/scene/windowitem.cpp#L161">WindowItem visibility</a> excludes normal desktop windows when locked. Keep this boundary: do not make the desktop window visible or give the wallpaper input.</li>
+<li>The first Plasma integration test should export wallpaper-only pixels from the existing item while unlocked, starting with a static wallpaper. Verify that the result matches the on-screen placement and contains no UI. The next KWin test should consume a retained buffer through a trusted shell channel, scoped to the correct output and geometry, and render it behind the greeter only during the locked handoff. Invalidate stale and incompatible buffers; never accept an ordinary window as a fallback.</li>
+<li>Keep the fallback underneath until KWin can actually render or scan out a complete greeter frame on that output. A dedicated test should delay the greeter and check presentation order and input routing. Treat unlock as a separate follow-up: some of the current cleanup destroys the greeter connection on unlock, so retaining its pixels safely needs its own design.</li>
+</ul>
+<p>Full source builds were not completed: the initial KWin configure lacked Vulkan headers and the Plasma Workspace configure lacked PlasmaWaylandProtocols 1.23.0. No system packages were changed. <a href="https://bugs.kde.org/show_bug.cgi?id=525150">KDE bug 525150</a> concerns a separate white flash while the greeter wallpaper loads; it does not implement this compositor handoff.</p>
 <h2>What success looks like</h2>
 <ul>
 <li>With a ready wallpaper frame, the next repaint after locking contains only that wallpaper, at the same position and scale. No intervening black frame before the greeter appears.</li>
