@@ -169,15 +169,11 @@ raw images private. No host display was captured.
 
 ### Production decision
 
-Do not promote the RGB D-Bus prototype to a production interface. It copies
-full frames and validates output association at receipt, not with a producer
-generation token. A production proposal should use a private authenticated
-shell connection and compositor-scoped output identity/generation, own
-buffer references through presentation, and handle producer loss, mode
-changes, and buffer import failure with black fallback. Measure import and
-presentation costs on the target backend before committing to a buffer
-format or zero-copy claim. An opaque theme can still paint black regardless
-of transport.
+Do not promote the RGB D-Bus prototype to a production interface.
+[TRANSPORT.md](TRANSPORT.md) maps the relevant existing APIs and proposes
+an isolated private Wayland endpoint with a bounded SHM fixture as the
+first implementation milestone. GPU sharing and production launch
+integration are follow-ups, not verified behavior.
 
 Keep unlock separate. Retaining a greeter image would need its own review
 of what is retained and when desktop input is restored. No unlock change

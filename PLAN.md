@@ -33,8 +33,10 @@ are tested against the live compositor.
    transport only. For production, prototype compositor-managed buffer
    sharing over a private, authenticated shell channel, with output
    generation tracking, explicit buffer lifetimes, and a safe fallback.
-   Keep unlock out of this patch series; design it separately after
-   physical lock validation.
+   The [transport proposal](TRANSPORT.md) defines the first milestone:
+   an isolated private Wayland endpoint with a SHM fixture and lifecycle
+   tests. Keep unlock out of this patch series; design it separately
+   after physical lock validation.
 
 ## Vision check
 
