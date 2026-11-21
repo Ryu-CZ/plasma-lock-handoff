@@ -176,9 +176,11 @@ backend before the legacy D-Bus smoke test. The server grants the fixture
 its own socketpair; public clients cannot discover or bind the protocol.
 Two distinct SHM colors replace the blue test window on lock. Invalid size,
 format and truncated storage are rejected; writing to released SHM does
-not change cached pixels. The test checks revision revocation, late
-submissions, resize and same-name hotplug, and black fallback on producer
-disconnect while the session stays locked. The existing keyboard and
+not change cached pixels. The test checks the first newly rendered locked presentation on both
+outputs after draining in-flight unlocked frames. It revokes revision A
+while unlocked, rejects a late A frame, presents revision B on the next
+lock, and revokes B while still locked. It also checks resize, same-name
+hotplug, and black fallback on disconnect while the session stays locked. The existing keyboard and
 stacking tests pass in the same runs.
 
 Final solid-color and Breeze/Next runs each reported 7 passed, 0 failed.

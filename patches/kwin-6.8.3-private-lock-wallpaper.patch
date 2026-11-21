@@ -11,7 +11,7 @@ index d15678f..d3613e3 100644
          ${WaylandProtocols_DATADIR}/stable/presentation-time/presentation-time.xml
          ${WaylandProtocols_DATADIR}/stable/tablet/tablet-v2.xml
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index c81028f..ddb1c4f 100644
+index c81028f..e083f77 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -7,6 +7,7 @@
@@ -22,7 +22,15 @@ index c81028f..ddb1c4f 100644
  
  #include "backends/virtual/virtual_egl_backend.h"
  #include "compositor.h"
-@@ -64,6 +65,7 @@ private Q_SLOTS:
+@@ -14,6 +15,7 @@
+ #include "core/outputbackend.h"
+ #include "core/renderbackend.h"
+ #include "core/renderloop.h"
++#include "core/renderloop_p.h"
+ #include "cursor.h"
+ #include "effect/effecthandler.h"
+ #include "pointer_input.h"
+@@ -64,6 +66,7 @@ private Q_SLOTS:
      void testStackingOrder();
      void testWallpaperHandoff();
      void testWallpaperInvalidatedOnResize();
@@ -30,7 +38,62 @@ index c81028f..ddb1c4f 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -496,6 +498,214 @@ void LockScreenTest::testWallpaperInvalidatedOnResize()
+@@ -275,6 +278,43 @@ static QColor outputPixel(LogicalOutput *output)
+     return image.isNull() ? QColor() : image.pixelColor(10, 10);
+ }
+ 
++// A frame rendered before lock can finish presenting after the lock state
++// changes. Drain it before locking so the first sample is newly rendered.
++class PresentationDrain
++{
++public:
++    explicit PresentationDrain(const QList<LogicalOutput *> &outputs)
++    {
++        for (auto *output : outputs) {
++            auto *loop = output->backendOutput()->renderLoop();
++            loop->inhibit();
++            m_loops.append(loop);
++        }
++    }
++
++    ~PresentationDrain()
++    {
++        resume();
++    }
++
++    bool drained() const
++    {
++        return std::ranges::all_of(m_loops, [](RenderLoop *loop) {
++            return RenderLoopPrivate::get(loop)->pendingFrameCount == 0;
++        });
++    }
++
++    void resume()
++    {
++        for (auto *loop : std::exchange(m_loops, {})) {
++            loop->uninhibit();
++        }
++    }
++
++private:
++    QList<RenderLoop *> m_loops;
++};
++
+ void LockScreenTest::testWallpaperHandoff()
+ {
+     effects->unloadAllEffects();
+@@ -360,7 +400,10 @@ void LockScreenTest::testWallpaperHandoff()
+         disconnect(second);
+     });
+ 
++    PresentationDrain drain(outputs);
++    QTRY_VERIFY(drain.drained());
+     LOCK;
++    drain.resume();
+     QTRY_COMPARE(presented[0].value(0), wallpaper);
+     QTRY_COMPARE(presented[1].value(0), QColor(Qt::black));
+ 
+@@ -496,6 +539,246 @@ void LockScreenTest::testWallpaperInvalidatedOnResize()
      UNLOCK;
  }
  
@@ -131,27 +194,39 @@ index c81028f..ddb1c4f 100644
 +        left.fill(Qt::yellow);
 +        right.fill(Qt::yellow);
 +
-+        dispatch->setEnabled(false);
-+        LOCK;
-+        QTRY_COMPARE(outputPixel(first), red);
-+        QTRY_COMPARE(outputPixel(second), green);
-+
-+        // Process the fixture's invalidation while locked, without giving
-+        // the greeter enough dispatch rounds to map a window.
-+        producer.invalidate(a, 1);
-+        producer.submit(b, 0, right);
-+        QVERIFY(wl_display_flush(connection) >= 0);
-+        display->dispatchEvents();
-+        QTRY_COMPARE(outputPixel(first), black);
-+        QTRY_COMPARE(outputPixel(second), green);
++        {
++            std::optional<QColor> firstLocked[2];
++            const auto watch = [&](int index, LogicalOutput *output) {
++                return connect(output->backendOutput()->renderLoop(), &RenderLoop::framePresented, this, [&, index, output] {
++                    if (server->isScreenLocked() && !firstLocked[index]) {
++                        firstLocked[index] = outputPixel(output);
++                    }
++                });
++            };
++            const auto watchFirst = watch(0, first);
++            const auto watchSecond = watch(1, second);
++            const auto stopWatching = qScopeGuard([&] {
++                disconnect(watchFirst);
++                disconnect(watchSecond);
++            });
++            PresentationDrain drain(outputs);
++            QTRY_VERIFY(drain.drained());
++            dispatch->setEnabled(false);
++            LOCK;
++            drain.resume();
++            QTRY_VERIFY(firstLocked[0] && firstLocked[1]);
++            QCOMPARE(*firstLocked[0], red);
++            QCOMPARE(*firstLocked[1], green);
++        }
 +        QVERIFY(resumeGreeter());
 +        UNLOCK;
 +
-+        // A render started before the revocation finishes late.
++        // Revoke A while unlocked, then deliver the late result for A.
++        producer.invalidate(a, 1);
++        QVERIFY(producer.sync());
 +        producer.submit(a, 0, left);
 +        QVERIFY(producer.sync());
 +        QCOMPARE(left.releases, 2);
-+        QCOMPARE(right.releases, 2);
 +        dispatch->setEnabled(false);
 +        LOCK;
 +        QTRY_COMPARE(outputPixel(first), black);
@@ -162,6 +237,26 @@ index c81028f..ddb1c4f 100644
 +        producer.submit(a, 1, left);
 +        QVERIFY(producer.sync());
 +        QCOMPARE(left.releases, 3);
++        dispatch->setEnabled(false);
++        LOCK;
++        QTRY_COMPARE(outputPixel(first), QColor(Qt::yellow));
++        QTRY_COMPARE(outputPixel(second), green);
++
++        // Revoke B during lock, before the real greeter can cover the result.
++        producer.invalidate(a, 2);
++        producer.submit(b, 0, right);
++        QVERIFY(wl_display_flush(connection) >= 0);
++        display->dispatchEvents();
++        QTRY_COMPARE(outputPixel(first), black);
++        QTRY_COMPARE(outputPixel(second), green);
++        QVERIFY(resumeGreeter());
++        UNLOCK;
++        QVERIFY(producer.sync());
++        QCOMPARE(right.releases, 2);
++
++        producer.submit(a, 2, left);
++        QVERIFY(producer.sync());
++        QCOMPARE(left.releases, 4);
 +        const QString connector = QStringLiteral("PrivateWallpaper-hotplug");
 +        const QString hotplugName = QStringLiteral("Virtual-") + connector;
 +        const auto addHotplug = [&] {
