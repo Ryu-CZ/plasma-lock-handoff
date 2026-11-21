@@ -56,20 +56,34 @@ in the window tree or route input through it.
    bound pending imports. Reject obsolete or unsupported submissions
    without replacing a good current cache. Ignore publication while
    locked in the first version; invalidate even while locked.
-3. First milestone: accept a full-size, opaque SHM buffer via KWin's
+3. Track a wallpaper revision independently of the output generation.
+   On a wallpaper change, removal, or transition to unsupported content,
+   Plasma sends `invalidate(token, generation, newRevision)` on the same
+   ordered connection before starting a new render. KWin accepts only a
+   strictly newer revision for the current token and generation, updates
+   the expected revision, clears the cache, and repaints if locked.
+   Invalidation is allowed during lock even though publication is not.
+   A render captures all three identifiers at start; Plasma cancels or
+   drops old callbacks, and KWin rejects submissions whose revision is
+   not the current one. Any pending import must check the same tuple
+   again before becoming the ready cache. If no replacement is possible,
+   leave the slot empty and show black. Start each new output generation
+   with an empty cache and initial revision zero; a request for an old
+   generation cannot invalidate the new slot.
+4. First milestone: accept a full-size, opaque SHM buffer via KWin's
    SHM integration; copy with validated bounds into compositor-owned
    storage before releasing the client buffer. SHM contents cannot
    be assumed immutable merely because a ref exists. Use the existing
    image render path and schedule repaint when invalidating a shown cache.
    Keep the copy out of the lock path.
-4. A later GPU implementation must wait for producer readiness before
+5. A later GPU implementation must wait for producer readiness before
    promoting a buffer, pin the import per render device and through
    every GPU use, and signal release only when all cache and in-flight
    references have retired. Reuse KWin's existing synchronization and
    release machinery where it matches; do not assume import success
    means rendering is complete. Verify with delayed acquire and release
    tests before exposing DMA-BUF in the private interface.
-5. On owner disconnect, output invalidation, or no renderable buffer for
+6. On owner disconnect, output invalidation, or no renderable buffer for
    the current generation, use black under the greeter. No wallpaper
    operation may defer desktop hiding, input blocking, or the prompt.
    The greeter continues normal alpha composition; opaque themes can
@@ -88,6 +102,12 @@ reuse the existing delayed-greeter test, and verify:
   and a token for a removed or reconnected output cannot repopulate it.
   The unchanged output survives the change; after unlock a new valid
   submission can repopulate the updated output.
+- Without changing the output generation, cache revision A, delay a second
+  render for A, and revoke it with revision B (wallpaper changed or gone).
+  Release the delayed A submission while unlocked and verify that the
+  next lock is black, not A, on that output. Submit B while unlocked and
+  confirm the next lock uses B. Revoke B during lock with the greeter held
+  back; verify black on that output and no effect on the other one.
 - Wrong size/format is rejected, released SHM reuse cannot mutate the
   cached image, and disconnect drops both caches without affecting the
   lock. Black is expected where no valid cache remains.
