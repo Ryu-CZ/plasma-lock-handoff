@@ -27,7 +27,8 @@ are tested against the live compositor.
    frame on the cached output and no visible test desktop after lock.
    A separate virtual click check revealed Breeze's empty password field
    without unlocking or entering credentials. Physical-output timing is
-   deferred until the user is at the display.
+   deferred until the user is at the display. The
+   [visual checklist](VISUAL-CHECK.md) is ready; the human result is pending.
 5. **Decide production and unlock scope.** Keep RGB-over-D-Bus as a test
    transport only. For production, prototype compositor-managed buffer
    sharing over a private, authenticated shell channel, with output

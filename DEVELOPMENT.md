@@ -140,6 +140,9 @@ lock time. Do not enter credentials: the test checks locker state, not
 authentication. This passed with Next; it does not capture or judge the
 nested frames or verify prompt responsiveness.
 
+For the on-display checklist and safe invocation, see
+[VISUAL-CHECK.md](VISUAL-CHECK.md). The human result remains pending.
+
 ### Full-frame virtual capture
 
 To capture the isolated transition, set `KWIN_LOCK_TEST_CAPTURE_DIR` to an
