@@ -1,8 +1,8 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index 85b266d..9b501c1 100644
+index 85b266d..db51bac 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
-@@ -8,11 +8,14 @@
+@@ -8,11 +8,15 @@
  */
  #include "kwin_wayland_test.h"
  
@@ -10,6 +10,7 @@ index 85b266d..9b501c1 100644
  #include "compositor.h"
  #include "core/output.h"
  #include "core/renderbackend.h"
++#include "core/renderloop.h"
 +#include "cursor.h"
  #include "effect/effecthandler.h"
  #include "pointer_input.h"
@@ -17,7 +18,7 @@ index 85b266d..9b501c1 100644
  #include "screenedge.h"
  #include "wayland/display.h"
  #include "wayland/keyboard.h"
-@@ -37,7 +40,9 @@
+@@ -37,7 +41,9 @@
  #include <KGlobalAccel>
  
  #include <QAction>
@@ -27,7 +28,7 @@ index 85b266d..9b501c1 100644
  
  #include <linux/input.h>
  
-@@ -54,6 +59,7 @@ private Q_SLOTS:
+@@ -54,6 +60,7 @@ private Q_SLOTS:
      void init();
      void cleanup();
      void testStackingOrder();
@@ -35,7 +36,7 @@ index 85b266d..9b501c1 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -248,6 +254,70 @@ void LockScreenTest::testStackingOrder()
+@@ -248,6 +255,102 @@ void LockScreenTest::testStackingOrder()
      UNLOCK;
  }
  
@@ -85,9 +86,26 @@ index 85b266d..9b501c1 100644
 +    desktop.window->move(outputs[0]->geometry().topLeft());
 +    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));
 +
++    QList<QColor> presented[2];
++    const auto watch = [&](int index) {
++        auto *output = outputs[index];
++        return connect(output->backendOutput()->renderLoop(), &RenderLoop::framePresented, this, [&, index, output] {
++            if (waylandServer()->isScreenLocked()) {
++                presented[index].append(pixel(output));
++            }
++        });
++    };
++    const auto first = watch(0);
++    const auto second = watch(1);
++    const auto stopWatching = qScopeGuard([&] {
++        disconnect(first);
++        disconnect(second);
++    });
++
 +    LOCK;
-+    QTRY_COMPARE(pixel(outputs[0]), wallpaper);
-+    QTRY_COMPARE(pixel(outputs[1]), QColor(Qt::black));
++    QTRY_COMPARE(presented[0].value(0), wallpaper);
++    QTRY_COMPARE(presented[1].value(0), QColor(Qt::black));
++
 +
 +    QSignalSpy greeterAdded(workspace(), &Workspace::windowAdded);
 +    const auto flush = connect(qGuiApp->eventDispatcher(), &QAbstractEventDispatcher::awake, waylandServer()->display(), &Display::flush);
@@ -97,7 +115,22 @@ index 85b266d..9b501c1 100644
 +    dispatch->setEnabled(true);
 +    QVERIFY(greeterAdded.wait());
 +    QVERIFY(greeterAdded.first().first().value<Window *>()->isLockScreen());
-+    QTRY_VERIFY(pixel(outputs[0]).isValid() && pixel(outputs[0]) != wallpaper && pixel(outputs[0]) != QColor(Qt::black));
++    const auto greeterPixel = [&](const QColor &color) {
++        return color.isValid() && color != wallpaper && color != QColor(Qt::black) && color != QColor(Qt::blue);
++    };
++    QTRY_VERIFY(greeterPixel(presented[0].value(presented[0].size() - 1)));
++    QTRY_VERIFY(greeterPixel(presented[1].value(presented[1].size() - 1)));
++    for (int index = 0; index < 2; ++index) {
++        bool showedGreeter = false;
++        for (const auto &color : presented[index]) {
++            if (greeterPixel(color)) {
++                showedGreeter = true;
++            } else {
++                QVERIFY2(!showedGreeter, "Fallback returned after greeter presentation");
++                QCOMPARE(color, index == 0 ? wallpaper : QColor(Qt::black));
++            }
++        }
++    }
 +
 +    UNLOCK;
 +    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));

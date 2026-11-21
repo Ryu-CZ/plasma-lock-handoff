@@ -92,22 +92,36 @@ ActivityManager service. It does not install packages or start a host lock.
   presented frame or live multi-GPU displays. Unlock still uses stock KWin
   behavior.
 
-## Experimental greeter readiness
+## Greeter underlay and presentation test
 
-Apply [the KScreenLocker patch](patches/kscreenlocker-6.8.3-wait-for-wallpaper.patch)
-to tag `v6.8.3`. Set `KSCREENLOCKER_EXPERIMENTAL_WAIT_FOR_WALLPAPER=1` in
-the **isolated compositor's environment** so its greeter inherits it.
+Apply [the KScreenLocker patch](patches/kscreenlocker-6.8.3-wallpaper-underlay.patch)
+to tag `v6.8.3`. Build and install into an isolated prefix, then point the test
+at the patched library and enable the Wayland greeter's transparent clear
+color:
 
-Each Wayland greeter view with a wallpaper that advertises `loading=true`
-waits before mapping. It maps once loading clears, or around 400 ms later if
-the plugin stalls. This leaves the existing KWin fallback visible during the
-wait. UI creation, lock state, input filtering, and authentication remain
-unchanged. Plugins that don't report loading, and black frames after the
-deadline, are not covered. This is a pre-map gate, not an explicit
-compositor presentation acknowledgement.
+```sh
+cmake -S kscreenlocker -B locker-build -G Ninja -DCMAKE_INSTALL_PREFIX="$PWD/locker-prefix"
+cmake --build locker-build
+cmake --install locker-build
+LD_LIBRARY_PATH="$PWD/locker-prefix/lib" \
+KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1 \
+LOCK_TEST_WALLPAPER_IMAGE=/usr/share/wallpapers/Next/contents/images/5120x2880.png \
+bash prototype/test-integration.sh "$PWD/kwin-build/bin" "$PWD/workspace-build/bin/plasmashell"
+```
 
-Built and installed to a temporary prefix for tests only. With the patched
-library and greeter, KWin's `testWallpaperHandoff` passed with a local wallpaper
-fixture that clears loading after 100 ms and with one that never clears it.
-Both virtual outputs logged the expected branch in each run. The reverse
-handoff is still unimplemented.
+KWin's existing locked-scene filter still hides desktop windows. The
+greeter maps normally with an alpha buffer: uncovered pixels show KWin's
+wallpaper or its existing black fallback, not the desktop. The prompt does
+not wait for a wallpaper loading signal. A theme that paints opaque black
+or an output without a cached wallpaper can still show black.
+
+The framebuffer test samples one background pixel on each virtual output at
+each lock-time presentation event through the greeter transition. It requires
+wallpaper on the cached output and black on the uncached output until the
+greeter supplies its own wallpaper. Using Breeze and KDE's Next image, it
+caught a black sample on the cached output with both the stock greeter and
+the earlier 400 ms loading gate. With the transparent greeter, three image
+runs and three color runs passed, including keyboard and stacking checks.
+These samples are not full-frame or physical-output validation. Next: test a
+visible nested session and extend coverage for output changes; leave unlock
+handoff separate.

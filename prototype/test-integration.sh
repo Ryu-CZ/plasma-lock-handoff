@@ -22,9 +22,16 @@ export QT_NO_XDG_DESKTOP_PORTAL=1 QT_FORCE_STDERR_LOGGING=1
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SESSION_MANAGER
 ulimit -c 0
 
-# Use an intentionally non-black greeter background for framebuffer assertions.
-kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.color
-kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.color --group General --key Color 111,58,130
+# Use a known non-black background, or an image to exercise asynchronous loading.
+if [[ -n "${LOCK_TEST_WALLPAPER_IMAGE:-}" ]]; then
+    image=$(realpath -- "$LOCK_TEST_WALLPAPER_IMAGE")
+    test -r "$image"
+    kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.image
+    kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "file://$image"
+else
+    kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.color
+    kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.color --group General --key Color 111,58,130
+fi
 timeout -k 3 25 dbus-run-session -- "$kwin_bin/testLockScreen" testWallpaperHandoff testKeyboard testStackingOrder
 
 # Allow only the service Plasma needs to load its desktop in the transport test.
