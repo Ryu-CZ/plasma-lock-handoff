@@ -138,4 +138,22 @@ lock time. Do not enter credentials: the test checks locker state, not
 authentication. This passed with Next; it does not capture or judge the
 nested frames or verify prompt responsiveness.
 
+### Full-frame virtual capture
+
+To capture the isolated transition, set `KWIN_LOCK_TEST_CAPTURE_DIR` to an
+existing empty directory when running the integration script with the
+underlay and image enabled. The virtual test saves PNGs for each output:
+frame 000 is the unlocked reference; subsequent frames are lock-time
+presentations through the first 500 ms after both outputs show the greeter
+wallpaper. The images are saved after sampling to avoid encoding during
+the transition. These are ordered per output, not a timed video.
+
+With Breeze and Next, 95 locked frames were captured across both outputs.
+No frame was fully black on the cached output; seven initial locked
+frames were fully black on the uncached output, as expected. The blue
+test window was visible only in the unlocked reference. A contact sheet
+showed the clock appear over the cached background before the Next image
+arrived. This run did not exercise password entry or capture the host,
+and GPU readback can perturb virtual frame timing.
+
 See [the plan](PLAN.md) for the next validation gate.

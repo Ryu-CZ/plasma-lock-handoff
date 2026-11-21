@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index 85b266d..39895b6 100644
+index 85b266d..7206a35 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -8,11 +8,15 @@
@@ -18,17 +18,18 @@ index 85b266d..39895b6 100644
  #include "screenedge.h"
  #include "wayland/display.h"
  #include "wayland/keyboard.h"
-@@ -37,7 +41,9 @@
+@@ -37,7 +41,10 @@
  #include <KGlobalAccel>
  
  #include <QAction>
++#include <QDir>
 +#include <QScopeGuard>
  #include <QSignalSpy>
 +#include <QSocketNotifier>
  
  #include <linux/input.h>
  
-@@ -54,6 +60,8 @@ private Q_SLOTS:
+@@ -54,6 +61,8 @@ private Q_SLOTS:
      void init();
      void cleanup();
      void testStackingOrder();
@@ -37,11 +38,11 @@ index 85b266d..39895b6 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -248,6 +256,153 @@ void LockScreenTest::testStackingOrder()
+@@ -248,6 +257,197 @@ void LockScreenTest::testStackingOrder()
      UNLOCK;
  }
  
-+static QColor outputPixel(LogicalOutput *output)
++static QImage outputImage(LogicalOutput *output)
 +{
 +    const auto layers = Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput());
 +    if (layers.isEmpty() || !effects->makeOpenGLContextCurrent()) {
@@ -49,7 +50,13 @@ index 85b266d..39895b6 100644
 +    }
 +    const auto layer = static_cast<VirtualEglLayer *>(layers.front());
 +    const auto texture = layer->texture();
-+    return texture ? texture->toImage().pixelColor(10, 10) : QColor();
++    return texture ? texture->toImage() : QImage();
++}
++
++static QColor outputPixel(LogicalOutput *output)
++{
++    const auto image = outputImage(output);
++    return image.isNull() ? QColor() : image.pixelColor(10, 10);
 +}
 +
 +void LockScreenTest::testWallpaperHandoff()
@@ -88,12 +95,45 @@ index 85b266d..39895b6 100644
 +    desktop.window->move(outputs[0]->geometry().topLeft());
 +    QTRY_COMPARE(outputPixel(outputs[0]), QColor(Qt::blue));
 +
++    const auto capturePath = qEnvironmentVariable("KWIN_LOCK_TEST_CAPTURE_DIR");
++    QList<QImage> captured[2];
++    bool captureFailed = false;
++    const auto saveCapture = qScopeGuard([&] {
++        if (capturePath.isEmpty()) {
++            return;
++        }
++        const QDir dir(capturePath);
++        for (int output = 0; output < 2; ++output) {
++            for (qsizetype frame = 0; frame < captured[output].size(); ++frame) {
++                const auto name = QStringLiteral("output-%1-frame-%2.png").arg(output).arg(frame, 3, 10, QLatin1Char('0'));
++                if (!captured[output][frame].save(dir.filePath(name))) {
++                    QTest::qFail("Could not save captured virtual frame", __FILE__, __LINE__);
++                    return;
++                }
++            }
++        }
++    });
++    if (!capturePath.isEmpty()) {
++        QVERIFY(QDir(capturePath).exists());
++        for (int output = 0; output < 2; ++output) {
++            captured[output].append(outputImage(outputs[output])); // Frame 000: unlocked reference.
++        }
++    }
++
 +    QList<QColor> presented[2];
 +    const auto watch = [&](int index) {
 +        auto *output = outputs[index];
 +        return connect(output->backendOutput()->renderLoop(), &RenderLoop::framePresented, this, [&, index, output] {
 +            if (waylandServer()->isScreenLocked()) {
-+                presented[index].append(outputPixel(output));
++                const auto image = outputImage(output);
++                presented[index].append(image.isNull() ? QColor() : image.pixelColor(10, 10));
++                if (!capturePath.isEmpty()) {
++                    if (image.isNull() || captured[index].size() >= 60) {
++                        captureFailed = true;
++                    } else {
++                        captured[index].append(image);
++                    }
++                }
 +            }
 +        });
 +    };
@@ -122,6 +162,11 @@ index 85b266d..39895b6 100644
 +    };
 +    QTRY_VERIFY(greeterPixel(presented[0].value(presented[0].size() - 1)));
 +    QTRY_VERIFY(greeterPixel(presented[1].value(presented[1].size() - 1)));
++    if (!capturePath.isEmpty()) {
++        // Let the theme animate its controls in before ending the capture.
++        QTest::qWait(500);
++        QVERIFY2(!captureFailed, "Missing virtual frame or capture exceeded 60 frames per output");
++    }
 +    for (int index = 0; index < 2; ++index) {
 +        bool showedGreeter = false;
 +        for (const auto &color : presented[index]) {

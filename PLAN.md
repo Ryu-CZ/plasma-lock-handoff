@@ -24,8 +24,9 @@ are tested against the live compositor.
    remain follow-ups, not validated behavior.
 4. **Try a visible nested session.** Windowed smoke test passed: both
    nested outputs accepted wallpaper and the private locker reported active.
-   Direct visual review of flash and prompt responsiveness is still open;
-   keep it distinct from physical-output proof.
+   Full-frame review of the separate virtual run confirmed no fully black
+   frame on the cached output and no visible test desktop after lock.
+   Nested prompt responsiveness and physical-output timing are still open.
 5. **Decide production and unlock scope.** Use the results to decide what
    needs work on transport, theme compatibility and output lifecycle.
    Design the reverse handoff separately, without delaying or weakening lock.
