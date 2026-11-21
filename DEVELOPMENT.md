@@ -153,7 +153,13 @@ No frame was fully black on the cached output; seven initial locked
 frames were fully black on the uncached output, as expected. The blue
 test window was visible only in the unlocked reference. A contact sheet
 showed the clock appear over the cached background before the Next image
-arrived. This run did not exercise password entry or capture the host,
-and GPU readback can perturb virtual frame timing.
+arrived. GPU readback can perturb virtual frame timing.
+
+The capture also saves before/after snapshots of an isolated pointer click.
+With Breeze/Next the clock-only screen responded by revealing the empty
+password field within the 450 ms observation window, and the session
+remained locked. There was no password entry or authentication attempt.
+The capture can contain the greeter's account name and avatar; keep the
+raw images private. No host display was captured.
 
 See [the plan](PLAN.md) for the next validation gate.

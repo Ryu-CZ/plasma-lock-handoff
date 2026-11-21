@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index 85b266d..7206a35 100644
+index 85b266d..650c7b5 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -8,11 +8,15 @@
@@ -38,7 +38,7 @@ index 85b266d..7206a35 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -248,6 +257,197 @@ void LockScreenTest::testStackingOrder()
+@@ -248,6 +257,213 @@ void LockScreenTest::testStackingOrder()
      UNLOCK;
  }
  
@@ -177,6 +177,22 @@ index 85b266d..7206a35 100644
 +                QCOMPARE(color, index == 0 ? wallpaper : QColor(Qt::black));
 +            }
 +        }
++    }
++
++    if (!capturePath.isEmpty()) {
++        // Stop transition recording before taking the interactive snapshots.
++        disconnect(first);
++        disconnect(second);
++        const QDir dir(capturePath);
++        QVERIFY(outputImage(outputs[0]).save(dir.filePath(QStringLiteral("prompt-before-click.png"))));
++        // Wake Breeze's controls by clicking the clock-only screen.
++        const QPoint position = outputs[0]->geometry().topLeft() + QPoint(100, 100);
++        Test::pointerMotion(position, 1);
++        Test::pointerButtonPressed(BTN_LEFT, 2);
++        Test::pointerButtonReleased(BTN_LEFT, 3);
++        QTest::qWait(450);
++        QVERIFY(waylandServer()->isScreenLocked());
++        QVERIFY(outputImage(outputs[0]).save(dir.filePath(QStringLiteral("prompt-after-click.png"))));
 +    }
 +
 +    UNLOCK;
