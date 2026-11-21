@@ -1,0 +1,39 @@
+# Lock wallpaper handoff: vision and progress
+
+## Vision
+
+Lock immediately: hide desktop UI and block desktop input without a black
+interstitial on outputs with a valid cached wallpaper. Keep the prompt
+available without waiting for an image to load. If the wallpaper's validity
+is uncertain, prefer black to stale pixels or desktop content. No changes
+are tested against the live compositor.
+
+## Plan and exit checks
+
+1. **Isolate and transport wallpaper pixels.** Done in the prototype:
+   Plasma readback and two-output transport passed. KWin rejects other
+   D-Bus owners. The bounded CPU copy is experimental.
+2. **Prove greeter transition ordering.** Done for sampled virtual
+   presentations with Breeze, KDE's Next image and a solid color
+   (`3dce64d`). The transparent greeter solved the flash that survived
+   the loading timeout. This is not a guarantee for opaque themes.
+3. **Verify output changes.** In progress: change output geometry while
+   locked and check the next presented pixels. An invalid cached image
+   must not survive the change; unchanged outputs should eventually keep
+   their images if validity can be established.
+4. **Try a visible nested session.** Check the actual appearance and prompt
+   responsiveness with the real wallpaper, without touching the host
+   compositor. Keep any windowed check distinct from physical-output proof.
+5. **Decide production and unlock scope.** Use the results to decide what
+   needs work on transport, theme compatibility and output lifecycle.
+   Design the reverse handoff separately, without delaying or weakening lock.
+
+## Vision check
+
+The mapping delay was the wrong abstraction: it could delay the prompt yet
+still show a black frame. Compositing the greeter over a safe lock background
+fits the vision better. Output lifecycle comes next because a visually smooth
+transition is not worth showing stale or misassociated pixels. Recheck this
+tradeoff after the nested test.
+
+See [development notes](DEVELOPMENT.md) for build and test commands.
