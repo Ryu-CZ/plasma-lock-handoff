@@ -164,4 +164,20 @@ remained locked. There was no password entry or authentication attempt.
 The capture can contain the greeter's account name and avatar; keep the
 raw images private. No host display was captured.
 
-See [the plan](PLAN.md) for the next validation gate.
+### Production decision
+
+Do not promote the RGB D-Bus prototype to a production interface. It copies
+full frames and validates output association at receipt, not with a producer
+generation token. A production proposal should use a private authenticated
+shell connection and compositor-scoped output identity/generation, own
+buffer references through presentation, and handle producer loss, mode
+changes, and buffer import failure with black fallback. Measure import and
+presentation costs on the target backend before committing to a buffer
+format or zero-copy claim. An opaque theme can still paint black regardless
+of transport.
+
+Keep unlock separate. Retaining a greeter image would need its own review
+of what is retained and when desktop input is restored. No unlock change
+is needed to validate the current lock design.
+
+See [the plan](PLAN.md) for the physical validation still deferred.

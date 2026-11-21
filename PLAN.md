@@ -28,16 +28,21 @@ are tested against the live compositor.
    A separate virtual click check revealed Breeze's empty password field
    without unlocking or entering credentials. Physical-output timing is
    deferred until the user is at the display.
-5. **Decide production and unlock scope.** Use the results to decide what
-   needs work on transport, theme compatibility and output lifecycle.
-   Design the reverse handoff separately, without delaying or weakening lock.
+5. **Decide production and unlock scope.** Keep RGB-over-D-Bus as a test
+   transport only. For production, prototype compositor-managed buffer
+   sharing over a private, authenticated shell channel, with output
+   generation tracking, explicit buffer lifetimes, and a safe fallback.
+   Keep unlock out of this patch series; design it separately after
+   physical lock validation.
 
 ## Vision check
 
 The mapping delay was the wrong abstraction: it could delay the prompt yet
 still show a black frame. Compositing the greeter over a safe lock background
-fits the vision better. Output lifecycle comes next because a visually smooth
-transition is not worth showing stale or misassociated pixels. Recheck this
-tradeoff after the nested test.
+fits the vision better. The output tests confirmed the intended compromise: keep valid
+wallpaper where possible, go black where the output mapping changed.
+The windowed smoke test and virtual captures support the lock design, but
+do not justify deploying it, assuming compatibility with opaque themes,
+or changing authentication or unlock behavior.
 
 See [development notes](DEVELOPMENT.md) for build and test commands.
