@@ -1,8 +1,9 @@
 # Production transport proposal
 
-**Status: design, not implemented.** Replace raw RGB D-Bus transfer; keep the
-working prototype as a reference until the replacement passes the same
-isolated tests. Do not claim zero-copy or change the lock/unlock state machine.
+**Status: KWin endpoint and SHM fixture verified on virtual outputs.**
+Plasma still uses the experimental RGB D-Bus transport. No production
+launch integration, GPU sharing, or changes to the lock/unlock state
+machine were made.
 
 ## Existing code to build on (Plasma 6.8.3)
 
@@ -89,11 +90,10 @@ in the window tree or route input through it.
    The greeter continues normal alpha composition; opaque themes can
    still paint black. Do not retain a greeter frame for unlock here.
 
-## Next implementation milestone
+## Verified SHM milestone
 
-Build just the private KWin endpoint and a fixture client in an isolated
-integration test. Feed two distinct SHM colors through the endpoint,
-reuse the existing delayed-greeter test, and verify:
+The isolated `testPrivateWallpaperProducer` fixture feeds two distinct
+SHM colors through the private endpoint with the greeter held back:
 
 - A public connection cannot see or bind the wallpaper interface.
 - With a valid buffer, lock presents the per-output fixture color, not

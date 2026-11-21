@@ -59,7 +59,9 @@ frame dimensions. No distro packages or live-session settings were changed.
 On top of the readback patch, apply
 [Plasma wallpaper publisher](patches/plasma-workspace-6.8.3-publish-lock-wallpaper.patch).
 Apply the [KWin patch](patches/kwin-6.8.3-lock-wallpaper.patch) to KWin tag
-`v6.8.3` (`3e528155`). Build both from source; do not install either into your
+`v6.8.3` (`3e528155`), then apply the
+[KWin private transport patch](patches/kwin-6.8.3-private-lock-wallpaper.patch).
+Build both from source; do not install either into your
 running session.
 
 ```sh
@@ -167,13 +169,30 @@ remained locked. There was no password entry or authentication attempt.
 The capture can contain the greeter's account name and avatar; keep the
 raw images private. No host display was captured.
 
+### Private Wayland transport fixture
+
+The same runner exercises `testPrivateWallpaperProducer` on the virtual
+backend before the legacy D-Bus smoke test. The server grants the fixture
+its own socketpair; public clients cannot discover or bind the protocol.
+Two distinct SHM colors replace the blue test window on lock. Invalid size,
+format and truncated storage are rejected; writing to released SHM does
+not change cached pixels. The test checks revision revocation, late
+submissions, resize and same-name hotplug, and black fallback on producer
+disconnect while the session stays locked. The existing keyboard and
+stacking tests pass in the same runs.
+
+Final solid-color and Breeze/Next runs each reported 7 passed, 0 failed.
+Both KWin patches were reapplied to a clean 6.8.3 index and matched the
+built source. Only the test fixture opens the private connection today;
+Plasma still uses the experimental D-Bus path in the smoke test. No
+visible session or host capture was used for this milestone.
+
 ### Production decision
 
 Do not promote the RGB D-Bus prototype to a production interface.
-[TRANSPORT.md](TRANSPORT.md) maps the relevant existing APIs and proposes
-an isolated private Wayland endpoint with a bounded SHM fixture as the
-first implementation milestone. GPU sharing and production launch
-integration are follow-ups, not verified behavior.
+[TRANSPORT.md](TRANSPORT.md) maps the relevant existing APIs and describes
+the private endpoint verified with the bounded SHM fixture. GPU sharing
+and production launch integration are follow-ups, not verified behavior.
 
 Keep unlock separate. Retaining a greeter image would need its own review
 of what is retained and when desktop input is restored. No unlock change

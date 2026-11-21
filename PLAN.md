@@ -35,8 +35,9 @@ are tested against the live compositor.
    generation tracking, explicit buffer lifetimes, and a safe fallback.
    The [transport proposal](TRANSPORT.md) defines the first milestone:
    an isolated private Wayland endpoint with a SHM fixture and lifecycle
-   tests. Keep unlock out of this patch series; design it separately
-   after physical lock validation.
+   tests. That milestone passed headlessly. Next, wire Plasma's wallpaper
+   capture and session-launch path to the endpoint in an isolated session;
+   GPU sharing remains separate. Keep unlock out of this patch series.
 
 ## Vision check
 
