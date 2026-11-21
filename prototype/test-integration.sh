@@ -42,8 +42,9 @@ else
     kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.color
     kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.color --group General --key Color 111,58,130
 fi
-timeout -k 3 25 dbus-run-session -- "$kwin_bin/testLockScreen" \
-    testWallpaperHandoff testWallpaperInvalidatedOnResize testKeyboard testStackingOrder
+timeout -k 3 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL \
+    "$kwin_bin/testLockScreen" testWallpaperHandoff testWallpaperInvalidatedOnResize \
+    testPrivateWallpaperProducer testKeyboard testStackingOrder
 
 # Allow only the service Plasma needs to load its desktop in the transport test.
 cp /usr/share/dbus-1/services/org.kde.ActivityManager.service "$tmp/services/"
