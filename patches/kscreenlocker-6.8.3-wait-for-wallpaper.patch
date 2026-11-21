@@ -1,0 +1,58 @@
+diff --git a/greeter/greeterapp.cpp b/greeter/greeterapp.cpp
+index ec4283b..72ed863 100644
+--- a/greeter/greeterapp.cpp
++++ b/greeter/greeterapp.cpp
+@@ -41,6 +41,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
+ #include <QAbstractNativeEventFilter>
+ #include <QClipboard>
+ #include <QDBusConnection>
++#include <QElapsedTimer>
+ #include <QFile>
+ #include <QKeyEvent>
+ #include <QMimeData>
+@@ -410,15 +411,41 @@ QQuickView *UnlockApp::createViewForScreen(QScreen *screen)
+         }
+     }
+ 
+-    // showFullScreen is implicit on X11 (through geometry and hints) and Wayland (layer-shell)
+-    view->show();
+-    view->raise();
+-
+     auto onFrameSwapped = [this, view] {
+         markViewsAsVisible(view->rootObject());
+     };
+     connect(view, &QQuickWindow::frameSwapped, view, onFrameSwapped, static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::SingleShotConnection));
+ 
++    // showFullScreen is implicit on X11 (through geometry and hints) and Wayland (layer-shell).
++    const auto showView = [view] {
++        view->show();
++        view->raise();
++    };
++
++    // Do not map an opaque view while its wallpaper is still loading: the
++    // compositor can keep painting its safe lock background in the meantime.
++    if (KWindowSystem::isPlatformWayland()
++        && qEnvironmentVariableIntValue("KSCREENLOCKER_EXPERIMENTAL_WAIT_FOR_WALLPAPER") == 1
++        && wallpaperItem && wallpaperItem->property("loading").toBool()) {
++        auto *check = new QTimer(view);
++        const QPointer<QQuickItem> wallpaper(wallpaperItem);
++        QElapsedTimer elapsed;
++        elapsed.start();
++        connect(check, &QTimer::timeout, view, [check, wallpaper, elapsed, showView] {
++            // The password prompt must remain accessible even if the plugin stalls.
++            const bool stillLoading = wallpaper && wallpaper->property("loading").toBool();
++            if (!stillLoading || elapsed.hasExpired(400)) {
++                qCDebug(KSCREENLOCKER_GREET) << "Showing deferred lock view:" << (stillLoading ? "wallpaper deadline" : "wallpaper ready");
++                check->stop();
++                check->deleteLater();
++                showView();
++            }
++        });
++        check->start(16);
++    } else {
++        showView();
++    }
++
+     return view;
+ }
+ 

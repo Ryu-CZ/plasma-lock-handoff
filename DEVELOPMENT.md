@@ -91,3 +91,23 @@ ActivityManager service. It does not install packages or start a host lock.
   startup frame, it can still be visible. No guarantee is made about every
   presented frame or live multi-GPU displays. Unlock still uses stock KWin
   behavior.
+
+## Experimental greeter readiness
+
+Apply [the KScreenLocker patch](patches/kscreenlocker-6.8.3-wait-for-wallpaper.patch)
+to tag `v6.8.3`. Set `KSCREENLOCKER_EXPERIMENTAL_WAIT_FOR_WALLPAPER=1` in
+the **isolated compositor's environment** so its greeter inherits it.
+
+Each Wayland greeter view with a wallpaper that advertises `loading=true`
+waits before mapping. It maps once loading clears, or around 400 ms later if
+the plugin stalls. This leaves the existing KWin fallback visible during the
+wait. UI creation, lock state, input filtering, and authentication remain
+unchanged. Plugins that don't report loading, and black frames after the
+deadline, are not covered. This is a pre-map gate, not an explicit
+compositor presentation acknowledgement.
+
+Built and installed to a temporary prefix for tests only. With the patched
+library and greeter, KWin's `testWallpaperHandoff` passed with a local wallpaper
+fixture that clears loading after 100 ms and with one that never clears it.
+Both virtual outputs logged the expected branch in each run. The reverse
+handoff is still unimplemented.
