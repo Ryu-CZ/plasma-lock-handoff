@@ -22,9 +22,10 @@ are tested against the live compositor.
    wallpaper. The current implementation clears all output caches on an
    output configuration change. Hotplug and preserving unaffected caches
    remain follow-ups, not validated behavior.
-4. **Try a visible nested session.** Check the actual appearance and prompt
-   responsiveness with the real wallpaper, without touching the host
-   compositor. Keep any windowed check distinct from physical-output proof.
+4. **Try a visible nested session.** Windowed smoke test passed: both
+   nested outputs accepted wallpaper and the private locker reported active.
+   Direct visual review of flash and prompt responsiveness is still open;
+   keep it distinct from physical-output proof.
 5. **Decide production and unlock scope.** Use the results to decide what
    needs work on transport, theme compatibility and output lifecycle.
    Design the reverse handoff separately, without delaying or weakening lock.

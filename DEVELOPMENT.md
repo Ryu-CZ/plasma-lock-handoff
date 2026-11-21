@@ -130,4 +130,12 @@ by black, as intended, in both the color and Next image runs. The prototype
 still clears all caches on output changes; the resize test does not cover
 hotplug or prove that unaffected outputs keep their wallpaper.
 
+For a windowed smoke test, run the same command from a Wayland session with
+`LOCK_TEST_NESTED=1`. After the virtual tests, it opens two nested windows,
+waits for both wallpaper caches, then locks **only** the nested session on
+the private D-Bus. The windows close automatically after four seconds of
+lock time. Do not enter credentials: the test checks locker state, not
+authentication. This passed with Next; it does not capture or judge the
+nested frames or verify prompt responsiveness.
+
 See [the plan](PLAN.md) for the next validation gate.

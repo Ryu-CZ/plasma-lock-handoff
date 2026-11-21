@@ -12,6 +12,16 @@ test -x "$kwin_bin/kwin_wayland"
 test -x "$kwin_bin/testLockScreen"
 test -x "$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL"
 
+backend=(--virtual)
+export LOCK_TEST_OUTPUT_PREFIX=Virtual
+if [[ "${LOCK_TEST_NESTED:-0}" == 1 ]]; then
+    parent=${WAYLAND_DISPLAY:?Start the nested test from a Wayland session}
+    [[ "$parent" = /* ]] || parent="${XDG_RUNTIME_DIR:?}/$parent"
+    test -S "$parent"
+    backend=(--wayland-display "$parent")
+    LOCK_TEST_OUTPUT_PREFIX=WL
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -m 700 "$tmp"/{runtime,config,cache,data,state,services}
@@ -53,12 +63,24 @@ shell=$!
 trap 'kill "$shell" 2>/dev/null || :; wait "$shell" || :' EXIT
 
 for ((i=0; i<50; i++)); do
-    if grep -Fq 'Cached experimental lock wallpaper for "Virtual-0"' "$HANDOFF_LOG" &&
-       grep -Fq 'Cached experimental lock wallpaper for "Virtual-1"' "$HANDOFF_LOG"; then
+    if grep -Fq "Cached experimental lock wallpaper for \"$LOCK_TEST_OUTPUT_PREFIX-0\"" "$HANDOFF_LOG" &&
+       grep -Fq "Cached experimental lock wallpaper for \"$LOCK_TEST_OUTPUT_PREFIX-1\"" "$HANDOFF_LOG"; then
         # A different bus owner must not be able to invalidate the cache.
         gdbus call --session --dest org.kde.KWin --object-path /KWin \
-            --method org.kde.KWin.setExperimentalLockWallpaper Virtual-0 0 0 '[]'
+            --method org.kde.KWin.setExperimentalLockWallpaper "$LOCK_TEST_OUTPUT_PREFIX-0" 0 0 '[]'
         grep -Fq 'Ignoring lock wallpaper from a different D-Bus owner' "$HANDOFF_LOG"
+        if [[ "${LOCK_TEST_NESTED:-0}" == 1 ]]; then
+            # This name resolves on the private bus, never on the host bus.
+            saver=(gdbus call --session --dest org.freedesktop.ScreenSaver
+                --object-path /org/freedesktop/ScreenSaver)
+            sleep 2
+            "${saver[@]}" --method org.freedesktop.ScreenSaver.Lock
+            test "$("${saver[@]}" --method org.freedesktop.ScreenSaver.GetActive)" = '(true,)'
+            echo 'Nested locker is active'
+            # Leave time to observe the greeter without entering credentials.
+            sleep 4
+            test "$("${saver[@]}" --method org.freedesktop.ScreenSaver.GetActive)" = '(true,)'
+        fi
         touch "$HOME/transport-passed"
         exit 0
     fi
@@ -69,7 +91,7 @@ EOF
 chmod +x "$tmp/session"
 
 timeout -k 3 20 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
-    --virtual --socket lock-wallpaper-smoke --width 800 --height 600 --output-count 2 \
+    "${backend[@]}" --socket lock-wallpaper-smoke --width 800 --height 600 --output-count 2 \
     --no-kactivities --exit-with-session "$tmp/session" >"$HANDOFF_LOG" 2>&1 || {
     tail -45 "$HANDOFF_LOG" >&2
     exit 1
@@ -78,4 +100,4 @@ if [[ ! -f "$tmp/transport-passed" ]]; then
     tail -45 "$HANDOFF_LOG" >&2
     exit 1
 fi
-grep -E 'Cached experimental lock wallpaper|Ignoring lock wallpaper from a different D-Bus owner' "$HANDOFF_LOG"
+grep -E 'Cached experimental lock wallpaper|Ignoring lock wallpaper from a different D-Bus owner|Nested locker is active' "$HANDOFF_LOG"
