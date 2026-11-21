@@ -17,11 +17,10 @@ are tested against the live compositor.
    presentations with Breeze, KDE's Next image and a solid color
    (`3dce64d`). The transparent greeter solved the flash that survived
    the loading timeout. This is not a guarantee for opaque themes.
-3. **Verify output changes.** The virtual resize regression passed: the
-   first resized presentation fell back to black rather than reusing stale
-   wallpaper. The current implementation clears all output caches on an
-   output configuration change. Hotplug and preserving unaffected caches
-   remain follow-ups, not validated behavior.
+3. **Verify output changes.** Virtual hotplug and resize passed. Adding
+   an uncached output gave black; adding and removing it preserved wallpaper
+   on the unchanged output. The first newly sized frame fell back to black.
+   Physical hotplug and other mode changes remain unverified.
 4. **Try a visible nested session.** Windowed smoke test passed: both
    nested outputs accepted wallpaper and the private locker reported active.
    Full-frame review of the separate virtual run confirmed no fully black

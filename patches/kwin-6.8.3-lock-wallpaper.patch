@@ -1,14 +1,15 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index 85b266d..650c7b5 100644
+index 85b266d..c81028f 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
-@@ -8,11 +8,15 @@
+@@ -8,11 +8,16 @@
  */
  #include "kwin_wayland_test.h"
  
 +#include "backends/virtual/virtual_egl_backend.h"
  #include "compositor.h"
  #include "core/output.h"
++#include "core/outputbackend.h"
  #include "core/renderbackend.h"
 +#include "core/renderloop.h"
 +#include "cursor.h"
@@ -18,7 +19,7 @@ index 85b266d..650c7b5 100644
  #include "screenedge.h"
  #include "wayland/display.h"
  #include "wayland/keyboard.h"
-@@ -37,7 +41,10 @@
+@@ -37,7 +42,10 @@
  #include <KGlobalAccel>
  
  #include <QAction>
@@ -29,7 +30,7 @@ index 85b266d..650c7b5 100644
  
  #include <linux/input.h>
  
-@@ -54,6 +61,8 @@ private Q_SLOTS:
+@@ -54,6 +62,8 @@ private Q_SLOTS:
      void init();
      void cleanup();
      void testStackingOrder();
@@ -38,7 +39,7 @@ index 85b266d..650c7b5 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -248,6 +257,213 @@ void LockScreenTest::testStackingOrder()
+@@ -248,6 +258,244 @@ void LockScreenTest::testStackingOrder()
      UNLOCK;
  }
  
@@ -203,6 +204,8 @@ index 85b266d..650c7b5 100644
 +{
 +    auto *output = workspace()->outputs().front();
 +    auto *backend = output->backendOutput();
++    auto *outputBackend = kwinApp()->outputBackend();
++    BackendOutput *added = nullptr;
 +    const QSize originalSize = output->pixelSize();
 +    const QSize resized(1024, 768);
 +    const QColor wallpaper(36, 86, 135);
@@ -216,6 +219,9 @@ index 85b266d..650c7b5 100644
 +    dispatch->setEnabled(false);
 +    const auto restore = qScopeGuard([&] {
 +        dispatch->setEnabled(true);
++        if (added) {
++            outputBackend->removeVirtualOutput(added);
++        }
 +        backend->resize(originalSize);
 +        scene->clearLockWallpapers();
 +        if (waylandServer()->isScreenLocked()) {
@@ -226,7 +232,11 @@ index 85b266d..650c7b5 100644
 +    std::optional<QColor> firstResizedFrame;
 +    const auto watch = connect(backend->renderLoop(), &RenderLoop::framePresented, this, [&] {
 +        if (waylandServer()->isScreenLocked() && output->pixelSize() == resized && !firstResizedFrame) {
-+            firstResizedFrame = outputPixel(output);
++            // A frame rendered before resize can still complete afterwards.
++            const auto frame = outputImage(output);
++            if (frame.size() == resized) {
++                firstResizedFrame = frame.pixelColor(10, 10);
++            }
 +        }
 +    });
 +    const auto stopWatching = qScopeGuard([&] {
@@ -235,6 +245,28 @@ index 85b266d..650c7b5 100644
 +
 +    LOCK;
 +    QTRY_COMPARE(outputPixel(output), wallpaper);
++
++    added = outputBackend->createVirtualOutput(QStringLiteral("Handoff-hotplug"), QStringLiteral("Lock handoff test"), resized, 1);
++    QVERIFY(added);
++    const auto logicalFor = [](BackendOutput *backendOutput) -> LogicalOutput * {
++        for (auto *candidate : workspace()->outputs()) {
++            if (candidate->backendOutput() == backendOutput) {
++                return candidate;
++            }
++        }
++        return nullptr;
++    };
++    QTRY_VERIFY(logicalFor(added));
++    QTRY_COMPARE(outputPixel(logicalFor(added)), QColor(Qt::black));
++    QCOMPARE(outputPixel(output), wallpaper);
++    QSignalSpy framePresented(backend->renderLoop(), &RenderLoop::framePresented);
++    outputBackend->removeVirtualOutput(added);
++    added = nullptr;
++    QTRY_COMPARE(workspace()->outputs().size(), 2);
++    scene->addRepaintFull();
++    QTRY_VERIFY(!framePresented.isEmpty());
++    QCOMPARE(outputPixel(output), wallpaper);
++
 +    backend->resize(resized);
 +    QTRY_VERIFY(firstResizedFrame.has_value());
 +    QCOMPARE(*firstResizedFrame, QColor(Qt::black));
@@ -390,7 +422,7 @@ index b073a71..fecd55c 100644
      <method name="replace"/>
      <method name="queryWindowInfo">
 diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
-index 868edeb..00e4f33 100644
+index 868edeb..e84f8ea 100644
 --- a/src/scene/workspacescene.cpp
 +++ b/src/scene/workspacescene.cpp
 @@ -69,6 +69,7 @@
@@ -401,11 +433,26 @@ index 868edeb..00e4f33 100644
  #include "scene/itemrenderer.h"
  #include "scene/rootitem.h"
  #include "scene/surfaceitem.h"
-@@ -101,6 +102,18 @@ WorkspaceScene::WorkspaceScene()
+@@ -101,6 +102,33 @@ WorkspaceScene::WorkspaceScene()
          setGeometry(workspace()->geometry());
      });
  
-+    connect(workspace(), &Workspace::outputsChanged, this, &WorkspaceScene::clearLockWallpapers);
++    connect(workspace(), &Workspace::outputRemoved, this, [this](LogicalOutput *output) {
++        setLockWallpaper(output, {});
++    });
++    connect(workspace(), &Workspace::outputsChanged, this, [this] {
++        const auto removed = std::erase_if(m_lockWallpapers, [](const auto &entry) {
++            const auto &[output, cached] = entry;
++            return output->backendOutput() != cached.backend
++                || output->geometry() != cached.geometry
++                || output->pixelSize() != cached.pixelSize
++                || output->scale() != cached.scale
++                || output->transform() != cached.transform;
++        });
++        if (removed && waylandServer()->isScreenLocked()) {
++            addRepaintFull();
++        }
++    });
 +    connect(workspace(), &Workspace::windowRemoved, this, [this](Window *window) {
 +        if (window->isDesktop()) {
 +            setLockWallpaper(window->output(), QImage());
@@ -420,17 +467,17 @@ index 868edeb..00e4f33 100644
      connect(waylandServer()->seat(), &SeatInterface::dragStarted, this, &WorkspaceScene::createDndIconItem);
      connect(waylandServer()->seat(), &SeatInterface::dragEnded, this, &WorkspaceScene::destroyDndIconItem);
  
-@@ -137,6 +150,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
+@@ -137,6 +165,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
      releaseResources(device, m_containerItem.get());
      releaseResources(device, m_overlayItem.get());
      releaseResources(device, m_cursorItem.get());
 +    for (const auto &entry : m_lockWallpapers) {
-+        releaseResources(device, entry.second.get());
++        releaseResources(device, entry.second.item.get());
 +    }
  
      m_renderers.erase(device);
  }
-@@ -189,6 +205,56 @@ Item *WorkspaceScene::cursorItem() const
+@@ -189,6 +220,62 @@ Item *WorkspaceScene::cursorItem() const
      return m_cursorItem.get();
  }
  
@@ -443,7 +490,13 @@ index 868edeb..00e4f33 100644
 +        return;
 +    }
 +
-+    auto &item = m_lockWallpapers[output];
++    auto &cached = m_lockWallpapers[output];
++    cached.backend = output->backendOutput();
++    cached.geometry = output->geometry();
++    cached.pixelSize = output->pixelSize();
++    cached.scale = output->scale();
++    cached.transform = output->transform();
++    auto &item = cached.item;
 +    if (!item) {
 +        item = std::make_unique<ImageItem>();
 +    }
@@ -471,7 +524,7 @@ index 868edeb..00e4f33 100644
 +        return nullptr;
 +    }
 +    const auto it = m_lockWallpapers.find(painted_screen);
-+    return it == m_lockWallpapers.end() ? nullptr : it->second.get();
++    return it == m_lockWallpapers.end() ? nullptr : it->second.item.get();
 +}
 +
 +bool WorkspaceScene::paintLockWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region, ItemRenderer *renderer)
@@ -487,7 +540,7 @@ index 868edeb..00e4f33 100644
  struct ClipCorner
  {
      RectF box;
-@@ -412,7 +478,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
+@@ -412,7 +499,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
      // as the highest priority item for an overlay, since its responsiveness
      // is especially noticeable to users.
  
@@ -496,7 +549,7 @@ index 868edeb..00e4f33 100644
          return {containerItem()};
      }
  
-@@ -738,6 +804,9 @@ bool WorkspaceScene::paintGenericScreen(const RenderTarget &renderTarget, const
+@@ -738,6 +825,9 @@ bool WorkspaceScene::paintGenericScreen(const RenderTarget &renderTarget, const
  {
      auto &renderer = m_renderers[painted_delegate->renderDevice()];
      renderer->renderBackground(renderTarget, viewport, Region::infinite());
@@ -506,7 +559,7 @@ index 868edeb..00e4f33 100644
  
      for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
          if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
-@@ -779,6 +848,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+@@ -779,6 +869,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
      }
  
      renderer->renderBackground(renderTarget, viewport, visible);
@@ -517,7 +570,7 @@ index 868edeb..00e4f33 100644
      for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
          if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
 diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
-index 21d56df..ab285b6 100644
+index 21d56df..bcdae8a 100644
 --- a/src/scene/workspacescene.h
 +++ b/src/scene/workspacescene.h
 @@ -19,6 +19,7 @@ class DragAndDropIconItem;
@@ -538,7 +591,7 @@ index 21d56df..ab285b6 100644
      void attachRenderer(RenderDevice *device, std::unique_ptr<ItemRenderer> &&renderer) override;
      void detachRenderer(RenderDevice *device) override;
  
-@@ -116,12 +120,15 @@ private:
+@@ -116,12 +120,23 @@ private:
      void createDndIconItem();
      void destroyDndIconItem();
      void updateCursor();
@@ -550,7 +603,15 @@ index 21d56df..ab285b6 100644
      std::unique_ptr<Item> m_overlayItem;
      std::unique_ptr<DragAndDropIconItem> m_dndIcon;
      std::unique_ptr<CursorItem> m_cursorItem;
-+    std::unordered_map<LogicalOutput *, std::unique_ptr<ImageItem>> m_lockWallpapers;
++    struct LockWallpaper {
++        std::unique_ptr<ImageItem> item;
++        BackendOutput *backend;
++        Rect geometry;
++        QSize pixelSize;
++        qreal scale;
++        OutputTransform transform;
++    };
++    std::unordered_map<LogicalOutput *, LockWallpaper> m_lockWallpapers;
      bool m_layerDebugging = false;
  };
  

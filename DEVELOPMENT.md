@@ -124,11 +124,13 @@ the earlier 400 ms loading gate. With the transparent greeter, three image
 runs and three color runs passed, including keyboard and stacking checks.
 These samples are not full-frame or physical-output validation.
 
-The same runner also checks the first presentation after resizing a locked
-virtual output with its greeter held back. The stale wallpaper was replaced
-by black, as intended, in both the color and Next image runs. The prototype
-still clears all caches on output changes; the resize test does not cover
-hotplug or prove that unaffected outputs keep their wallpaper.
+With the greeter held back, the same runner adds and removes a third
+virtual output, then resizes the cached output. A newly added output
+without a cache is black; unaffected wallpaper survives add and remove.
+The first frame rendered at the new size is black instead of stale
+wallpaper. Both the solid-color and Breeze/Next runs passed. KWin evicts
+removed outputs and caches whose backend output, geometry, pixel size,
+scale or transform changed. This does not validate physical hotplug.
 
 For a windowed smoke test, run the same command from a Wayland session with
 `LOCK_TEST_NESTED=1`. After the virtual tests, it opens two nested windows,
