@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index 85b266d..db51bac 100644
+index 85b266d..39895b6 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -8,11 +8,15 @@
@@ -28,18 +28,30 @@ index 85b266d..db51bac 100644
  
  #include <linux/input.h>
  
-@@ -54,6 +60,7 @@ private Q_SLOTS:
+@@ -54,6 +60,8 @@ private Q_SLOTS:
      void init();
      void cleanup();
      void testStackingOrder();
 +    void testWallpaperHandoff();
++    void testWallpaperInvalidatedOnResize();
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -248,6 +255,102 @@ void LockScreenTest::testStackingOrder()
+@@ -248,6 +256,153 @@ void LockScreenTest::testStackingOrder()
      UNLOCK;
  }
  
++static QColor outputPixel(LogicalOutput *output)
++{
++    const auto layers = Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput());
++    if (layers.isEmpty() || !effects->makeOpenGLContextCurrent()) {
++        return {};
++    }
++    const auto layer = static_cast<VirtualEglLayer *>(layers.front());
++    const auto texture = layer->texture();
++    return texture ? texture->toImage().pixelColor(10, 10) : QColor();
++}
++
 +void LockScreenTest::testWallpaperHandoff()
 +{
 +    effects->unloadAllEffects();
@@ -73,25 +85,15 @@ index 85b266d..db51bac 100644
 +        dispatch->setEnabled(true);
 +    });
 +
-+    const auto pixel = [](LogicalOutput *output) -> QColor {
-+        const auto layers = Compositor::self()->backend()->compatibleOutputLayers(output->backendOutput());
-+        if (layers.isEmpty() || !effects->makeOpenGLContextCurrent()) {
-+            return {};
-+        }
-+        const auto layer = static_cast<VirtualEglLayer *>(layers.front());
-+        const auto texture = layer->texture();
-+        return texture ? texture->toImage().pixelColor(10, 10) : QColor();
-+    };
-+
 +    desktop.window->move(outputs[0]->geometry().topLeft());
-+    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));
++    QTRY_COMPARE(outputPixel(outputs[0]), QColor(Qt::blue));
 +
 +    QList<QColor> presented[2];
 +    const auto watch = [&](int index) {
 +        auto *output = outputs[index];
 +        return connect(output->backendOutput()->renderLoop(), &RenderLoop::framePresented, this, [&, index, output] {
 +            if (waylandServer()->isScreenLocked()) {
-+                presented[index].append(pixel(output));
++                presented[index].append(outputPixel(output));
 +            }
 +        });
 +    };
@@ -133,7 +135,57 @@ index 85b266d..db51bac 100644
 +    }
 +
 +    UNLOCK;
-+    QTRY_COMPARE(pixel(outputs[0]), QColor(Qt::blue));
++    QTRY_COMPARE(outputPixel(outputs[0]), QColor(Qt::blue));
++}
++
++void LockScreenTest::testWallpaperInvalidatedOnResize()
++{
++    auto *output = workspace()->outputs().front();
++    auto *backend = output->backendOutput();
++    const QSize originalSize = output->pixelSize();
++    const QSize resized(1024, 768);
++    const QColor wallpaper(36, 86, 135);
++    QImage image(originalSize, QImage::Format_RGB32);
++    image.fill(wallpaper);
++    auto *scene = effects->scene();
++    scene->setLockWallpaper(output, image);
++
++    auto *dispatch = waylandServer()->display()->findChild<QSocketNotifier *>();
++    QVERIFY(dispatch);
++    dispatch->setEnabled(false);
++    const auto restore = qScopeGuard([&] {
++        dispatch->setEnabled(true);
++        backend->resize(originalSize);
++        scene->clearLockWallpapers();
++        if (waylandServer()->isScreenLocked()) {
++            unlock();
++        }
++    });
++
++    std::optional<QColor> firstResizedFrame;
++    const auto watch = connect(backend->renderLoop(), &RenderLoop::framePresented, this, [&] {
++        if (waylandServer()->isScreenLocked() && output->pixelSize() == resized && !firstResizedFrame) {
++            firstResizedFrame = outputPixel(output);
++        }
++    });
++    const auto stopWatching = qScopeGuard([&] {
++        disconnect(watch);
++    });
++
++    LOCK;
++    QTRY_COMPARE(outputPixel(output), wallpaper);
++    backend->resize(resized);
++    QTRY_VERIFY(firstResizedFrame.has_value());
++    QCOMPARE(*firstResizedFrame, QColor(Qt::black));
++
++    QSignalSpy greeterAdded(workspace(), &Workspace::windowAdded);
++    const auto flush = connect(qGuiApp->eventDispatcher(), &QAbstractEventDispatcher::awake, waylandServer()->display(), &Display::flush);
++    const auto disconnectFlush = qScopeGuard([flush] {
++        disconnect(flush);
++    });
++    dispatch->setEnabled(true);
++    QVERIFY(greeterAdded.wait());
++    UNLOCK;
 +}
 +
  void LockScreenTest::testPointer()

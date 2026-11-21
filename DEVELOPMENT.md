@@ -122,6 +122,12 @@ greeter supplies its own wallpaper. Using Breeze and KDE's Next image, it
 caught a black sample on the cached output with both the stock greeter and
 the earlier 400 ms loading gate. With the transparent greeter, three image
 runs and three color runs passed, including keyboard and stacking checks.
-These samples are not full-frame or physical-output validation. Next: test a
-visible nested session and extend coverage for output changes; leave unlock
-handoff separate.
+These samples are not full-frame or physical-output validation.
+
+The same runner also checks the first presentation after resizing a locked
+virtual output with its greeter held back. The stale wallpaper was replaced
+by black, as intended, in both the color and Next image runs. The prototype
+still clears all caches on output changes; the resize test does not cover
+hotplug or prove that unaffected outputs keep their wallpaper.
+
+See [the plan](PLAN.md) for the next validation gate.

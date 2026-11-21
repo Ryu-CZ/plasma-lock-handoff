@@ -17,10 +17,11 @@ are tested against the live compositor.
    presentations with Breeze, KDE's Next image and a solid color
    (`3dce64d`). The transparent greeter solved the flash that survived
    the loading timeout. This is not a guarantee for opaque themes.
-3. **Verify output changes.** In progress: change output geometry while
-   locked and check the next presented pixels. An invalid cached image
-   must not survive the change; unchanged outputs should eventually keep
-   their images if validity can be established.
+3. **Verify output changes.** The virtual resize regression passed: the
+   first resized presentation fell back to black rather than reusing stale
+   wallpaper. The current implementation clears all output caches on an
+   output configuration change. Hotplug and preserving unaffected caches
+   remain follow-ups, not validated behavior.
 4. **Try a visible nested session.** Check the actual appearance and prompt
    responsiveness with the real wallpaper, without touching the host
    compositor. Keep any windowed check distinct from physical-output proof.
