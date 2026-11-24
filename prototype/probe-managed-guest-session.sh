@@ -64,6 +64,42 @@ wait_cache() {
 }
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 wait_cache "$old"
+if [[ -f /opt/probe/test-system-bus-loss ]]; then
+    # Cut the system bus without touching the Wayland connection or user bus.
+    broker=$(systemctl show -p Id --value dbus.service)
+    systemctl is-active --quiet "$broker"
+    systemctl mask --runtime dbus.socket "$broker"
+    systemctl stop dbus.socket
+    start=$SECONDS
+    systemctl kill --kill-whom=all --signal=SIGKILL "$broker"
+    for ((i=0; i<20; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq "Managed wallpaper producer retired: $old" <<<"$logs" && break
+        sleep 0.2
+    done
+    grep -Fx "Managed wallpaper producer retired: $old" <<<"$logs"
+    echo "Guest retirement observed after $((SECONDS - start)) whole seconds"
+    if timeout 2 busctl --system list >/dev/null; then
+        echo 'System bus still responds after broker kill' >&2
+        exit 1
+    fi
+    [[ $(user systemctl --user show -p MainPID --value plasma-plasmashell.service) == "$old" ]]
+    user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
+    for ((i=0; i<40; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq 'Guest first locked fallback: "Virtual-0" black=true' <<<"$logs" \
+            && grep -Fxq 'Guest first locked fallback: "Virtual-1" black=true' <<<"$logs" && break
+        sleep 0.2
+    done
+    grep -E 'Guest first locked (fallback|presentation)' <<<"$logs" || :
+    for output in Virtual-0 Virtual-1; do
+        grep -Fxq "Guest first locked fallback: \"$output\" black=true" <<<"$logs"
+        grep -Fxq "Guest first locked presentation: \"$output\" match=false desktopFocus=false" <<<"$logs"
+    done
+    [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+    echo ARCH_SYSTEM_BUS_LOSS_LOCKED_BLACK
+    exit 0
+fi
 user systemctl --user restart plasma-plasmashell.service
 new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 [[ $old != "$new" && $new != 0 ]]

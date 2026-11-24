@@ -404,6 +404,9 @@ bash prototype/probe-stage-managed-guest.sh "$build/vm" "$build"
 bash prototype/probe-managed-guest-run.sh "$build/vm"
 ```
 
+Set `PROBE_SYSTEM_BUS_LOSS=1` on the staging command to select the
+short system-bus failure scenario instead of the restart sequence.
+
 The guest boots with a private serial console, a read-only payload disk
 and a disposable overlay on the system image. The runner shuts down
 QEMU, not the host or the live session. The exact staging helper reflects
@@ -421,5 +424,6 @@ locked. Do not save private pixels or request unlock.
 | First locked presentation and input | Fixtures check both outputs, valid wallpaper and black fallback, keyboard delivery isolation and greeter stacking. The managed guest also checks first pre-greeter frames against the cached pixels, absence of desktop keyboard focus, and the greeter layer. The guest does not inject keys. |
 | Explicit restart unlocked | The matched-runtime guest verifies old producer retirement before the replacement fills both caches. Automatic restart on crash is not covered. |
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
-| Races and bus loss | Pending resolution across owner changes, bus loss, and reconnect require tests of stale authorization and bounded retirement. |
+| System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |
+| Remaining races | Owner change during pending resolution, user-bus loss, and reconnect are not covered by the system-bus test. |
 | Restart while locked | The matched-runtime guest verifies old producer retirement and no new cache in four seconds, and ends locked. No locked-frame pixels, keyboard or prompt checks ran in that guest case. |

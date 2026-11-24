@@ -32,7 +32,7 @@ index 0babc07..c1aff0b 100644
  }
  }
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 3264377..9c410d7 100644
+index 3264377..6a00042 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
 @@ -23,9 +23,16 @@
@@ -53,7 +53,7 @@ index 3264377..9c410d7 100644
  #include <QDBusConnection>
  #endif
  #include "main.h"
-@@ -666,6 +673,83 @@ void WaylandServer::initWorkspace()
+@@ -666,6 +673,95 @@ void WaylandServer::initWorkspace()
 
      if (kwinApp()->supportsLockScreen()) {
          initScreenLocker();
@@ -114,6 +114,18 @@ index 3264377..9c410d7 100644
 +                        }
 +                    }
 +                    const bool matched = !cached.isNull() && !rendered.isNull() && cached.pixelColor(10, 10) == rendered.pixelColor(10, 10);
++                    if (cached.isNull() && !rendered.isNull()) {
++                        bool black = true;
++                        for (int y = 0; black && y < rendered.height(); ++y) {
++                            for (int x = 0; x < rendered.width(); ++x) {
++                                if ((rendered.pixel(x, y) & 0x00ffffff) != 0) {
++                                    black = false;
++                                    break;
++                                }
++                            }
++                        }
++                        qInfo().nospace() << "Guest first locked fallback: " << output->name() << " black=" << black;
++                    }
 +                    if (!matched) {
 +                        qInfo().nospace() << "Guest sample diagnostics: cache=" << !cached.isNull() << " rendered=" << !rendered.isNull()
 +                                          << " expected=" << (cached.isNull() ? QString() : cached.pixelColor(10, 10).name())

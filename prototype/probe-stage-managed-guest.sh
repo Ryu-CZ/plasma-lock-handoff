@@ -56,6 +56,11 @@ cp -r "$build/wallpaper-data/plasma" arch-probe/share/
 c++ -std=c++20 -Wall -Wextra -Werror "$source_dir/managed-identity.cpp" "$source_dir/probe-managed-identity.cpp" \
     -o arch-probe/resolver $(pkg-config --cflags --libs libsystemd wayland-client)
 cp "$source_dir/probe-managed-guest-session.sh" arch-probe/arch-guest-setup.sh
+if [[ ${PROBE_SYSTEM_BUS_LOSS:-0} == 1 ]]; then
+    touch arch-probe/test-system-bus-loss
+else
+    rm -f arch-probe/test-system-bus-loss
+fi
 truncate -s 768M arch-probe.img
 mkfs.ext4 -q -F -d arch-probe arch-probe.img
 echo ARCH_IMAGE_READY
