@@ -15,6 +15,10 @@ test -x "$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL"
 backend=(--virtual)
 export LOCK_TEST_OUTPUT_PREFIX=Virtual
 if [[ "${LOCK_TEST_NESTED:-0}" == 1 ]]; then
+    if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
+        echo 'The private Plasma publisher test is virtual-only' >&2
+        exit 2
+    fi
     parent=${WAYLAND_DISPLAY:?Start the nested test from a Wayland session}
     [[ "$parent" = /* ]] || parent="${XDG_RUNTIME_DIR:?}/$parent"
     test -S "$parent"
@@ -51,6 +55,14 @@ cp /usr/share/dbus-1/services/org.kde.ActivityManager.service "$tmp/services/"
 printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
     "<servicedir>$tmp/services</servicedir>" \
     '<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>' >"$tmp/dbus.conf"
+
+if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
+    QT_QPA_PLATFORM=offscreen timeout -k 3 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \
+        env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL -u PLASMA_EXPERIMENTAL_LOCK_WALLPAPER \
+        LOCK_TEST_PRIVATE_PLASMASHELL="$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL" \
+        "$kwin_bin/testLockScreen" testPlasmaWallpaperProducer
+    exit
+fi
 
 export PLASMA_EXPERIMENTAL_LOCK_WALLPAPER=1 QT_LOGGING_RULES='kwin_core.debug=true'
 export HANDOFF_LOG="$tmp/kwin.log"
