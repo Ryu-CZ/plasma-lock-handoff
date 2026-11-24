@@ -265,11 +265,52 @@ received FD before printing it. No real wallpaper endpoint or host bus
 was used. The runtime probe exercised callbacks, not method replies;
 neither form is a suitable basis for assuming descriptor confidentiality.
 
-Next, evaluate whether KWin can authorize the shell's **existing**
-Wayland client using trusted process and invocation identity, keep the
-producer global private, and check authority again at bind and every
-request. This would keep the capability off D-Bus. Do not expose the
-producer or change cache/input policy while evaluating the alternative.
+## Replacement candidate: authorize the existing Wayland client
+
+KWin can identify the client from the **accepted** socket
+(`wl_client_get_fd` → `SO_PEERPIDFD`). This is the opposite direction
+from Plasma's wrapper check. Capture the PIDFD when KWin accepts the
+connection and hold it across async lookups. Match it to the live bus
+owner's authenticated process, managed shell MainPID and unit invocation.
+Do not let a D-Bus caller nominate a Wayland socket by a numeric PID
+alone. If more than one normal connection qualifies, fail closed rather
+than authorizing all of them or guessing which Qt is using.
+
+The current KWin filtered display already tests producer ownership on
+global visibility, while the producer checks the owner and resource at
+bind and on requests. Create a fresh producer global **after** selecting
+the authorized client: changing the filter alone does not replay a global
+that was formerly hidden from an existing registry. A disposable
+libwayland 1.26.0 probe identified two accepted socket peers by PIDFD,
+then verified selection, late advertisement, removal and advertisement
+to the successor while the non-owner saw no producer global. It does not
+test binding or production process identity:
+
+```sh
+tmp=$(mktemp -d)
+cc -std=gnu17 -Wall -Wextra -Werror prototype/probe-wayland-late-global.c \
+    -o "$tmp/probe" $(pkg-config --cflags --libs wayland-client wayland-server)
+XDG_RUNTIME_DIR="$tmp" timeout 10 "$tmp/probe"
+rm -rf "$tmp"
+```
+
+Revoke authority and clear cached images **before** withdrawing the
+global. Do not disconnect Plasma's Qt Wayland client: the normal display
+must stay alive. Withdrawal does not revoke already-bound resources by
+itself. Stale requests must not mutate the cache, and old global IDs and
+resources must not acquire authority when a new grant is created. The
+existing test socket can keep its disconnect behavior. Keep the legacy
+test publisher mutually exclusive.
+
+Plasma must integrate producer traffic with Qt's existing Wayland event
+handling rather than call `wl_display_dispatch` or drive a second read
+notifier on the borrowed display. A Qt extension can discover a late
+global; verify actual removal and rebind behavior with the real shell,
+including epoch changes and compositor reconnect, before relying on it.
+Authenticate the current compositor before binding or sending pixels.
+The trusted-manager anchor, ownership and invocation watches, and the
+full isolated lock/lifecycle tests remain open. This candidate sends
+neither the producer socket nor wallpaper pixels over D-Bus.
 
 ## Implementation acceptance tests
 
