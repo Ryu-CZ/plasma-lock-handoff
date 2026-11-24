@@ -26,6 +26,16 @@ if [[ "${LOCK_TEST_NESTED:-0}" == 1 ]]; then
     LOCK_TEST_OUTPUT_PREFIX=WL
 fi
 
+if [[ -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
+    if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
+        echo 'The custom shell package is only supported in the smoke test' >&2
+        exit 2
+    fi
+    LOCK_TEST_SHELL_PACKAGE=$(realpath -- "$LOCK_TEST_SHELL_PACKAGE")
+    test -r "$LOCK_TEST_SHELL_PACKAGE/metadata.json"
+    test -r "$LOCK_TEST_SHELL_PACKAGE/contents/lockscreen/LockScreen.qml"
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -m 700 "$tmp"/{runtime,config,cache,data,state,services}
@@ -74,6 +84,13 @@ timeout -k 3 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHEL
     "$kwin_bin/testLockScreen" testWallpaperHandoff testWallpaperInvalidatedOnResize \
     testPrivateWallpaperProducer testKeyboard testStackingOrder
 
+if [[ -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
+    staged="$XDG_DATA_HOME/plasma/shells/org.kde.plasma.desktop"
+    mkdir -p "$(dirname "$staged")"
+    cp -a -- "$LOCK_TEST_SHELL_PACKAGE" "$staged"
+    export LOCK_TEST_SHELL_PACKAGE QML_IMPORT_TRACE=1
+fi
+
 export PLASMA_EXPERIMENTAL_LOCK_WALLPAPER=1 QT_LOGGING_RULES='kwin_core.debug=true'
 export HANDOFF_LOG="$tmp/kwin.log"
 cat >"$tmp/session" <<'EOF'
@@ -92,7 +109,7 @@ for ((i=0; i<50; i++)); do
         gdbus call --session --dest org.kde.KWin --object-path /KWin \
             --method org.kde.KWin.setExperimentalLockWallpaper "$LOCK_TEST_OUTPUT_PREFIX-0" 0 0 '[]'
         grep -Fq 'Ignoring lock wallpaper from a different D-Bus owner' "$HANDOFF_LOG"
-        if [[ "${LOCK_TEST_NESTED:-0}" == 1 ]]; then
+        if [[ "${LOCK_TEST_NESTED:-0}" == 1 || -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
             # This name resolves on the private bus, never on the host bus.
             saver=(gdbus call --session --dest org.freedesktop.ScreenSaver
                 --object-path /org/freedesktop/ScreenSaver)
@@ -101,7 +118,11 @@ for ((i=0; i<50; i++)); do
             test "$("${saver[@]}" --method org.freedesktop.ScreenSaver.GetActive)" = '(true,)'
             echo 'Nested locker is active'
             # Leave time to observe the greeter without entering credentials.
-            sleep 4
+            if [[ -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
+                sleep 10
+            else
+                sleep 4
+            fi
             test "$("${saver[@]}" --method org.freedesktop.ScreenSaver.GetActive)" = '(true,)'
         fi
         touch "$HOME/transport-passed"
@@ -113,7 +134,7 @@ exit 1
 EOF
 chmod +x "$tmp/session"
 
-timeout -k 3 20 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
+timeout -k 3 30 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
     "${backend[@]}" --socket lock-wallpaper-smoke --width 800 --height 600 --output-count 2 \
     --no-kactivities --exit-with-session "$tmp/session" >"$HANDOFF_LOG" 2>&1 || {
     tail -45 "$HANDOFF_LOG" >&2
@@ -122,5 +143,12 @@ timeout -k 3 20 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kw
 if [[ ! -f "$tmp/transport-passed" ]]; then
     tail -45 "$HANDOFF_LOG" >&2
     exit 1
+fi
+if [[ -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
+    if ! grep -Fq "$staged/contents/lockscreen/LockScreenUi.qml" "$HANDOFF_LOG"; then
+        echo 'Greeter did not load the staged LockScreenUi.qml' >&2
+        exit 1
+    fi
+    echo 'Greeter resolved the staged LockScreenUi.qml'
 fi
 grep -E 'Cached experimental lock wallpaper|Ignoring lock wallpaper from a different D-Bus owner|Nested locker is active' "$HANDOFF_LOG"

@@ -20,7 +20,7 @@ Use the patched local builds and private KScreenLocker prefix described in
 on the host Wayland session, set these paths to match your local builds:
 
 ```sh
-build_root=/tmp/plasma-handoff-6.8.3
+build_root="$HOME/.cache/plasma-handoff-6.8.3"
 env -u KWIN_LOCK_TEST_CAPTURE_DIR \
     LOCK_TEST_NESTED=1 \
     LD_LIBRARY_PATH="$build_root/locker-prefix/lib" \
@@ -34,6 +34,23 @@ Let the virtual tests finish. When the nested desktop appears, watch for
 the switch about two seconds after both wallpaper caches are ready. The
 windows close automatically after four seconds of lock time. Ctrl+C in
 the launching terminal aborts. Do not type or submit credentials.
+
+## Repeat with the local lock screen override
+
+The custom visual result is pending. To stage the local Plasma shell
+package in the disposable data directory, add this environment variable
+to the command above (use `set build_root "$HOME/.cache/plasma-handoff-6.8.3"`
+for the assignment in Fish):
+
+```sh
+LOCK_TEST_SHELL_PACKAGE="$HOME/.local/share/plasma/shells/org.kde.plasma.desktop"
+```
+
+The greeter must report `Greeter resolved the staged LockScreenUi.qml`.
+A virtual smoke run confirmed resolution of that file and two wallpaper
+caches. The custom run stays locked for ten seconds for the prompt
+check. It still uses the test wallpaper and settings, not the live
+lock-screen configuration.
 
 ## Observe
 
