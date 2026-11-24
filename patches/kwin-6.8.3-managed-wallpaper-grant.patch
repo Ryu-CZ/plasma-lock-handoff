@@ -1,8 +1,41 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index bb44dbd..2f7712b 100644
+index bb44dbd..21790ac 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
-@@ -812,7 +812,8 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -786,6 +786,32 @@ void LockScreenTest::testPrivateWallpaperProducer()
+     LOCK;
+     QTRY_COMPARE(outputPixel(first), red);
+     QTRY_COMPARE(outputPixel(second), green);
++    // Drop just the publisher, not the Wayland connection or grant.
++    const auto previous = producer.outputs.value(first->name());
++    producer.detachProducer();
++    QVERIFY(wl_display_flush(connection) >= 0);
++    display->dispatchEvents();
++    QTRY_COMPARE(outputPixel(first), black);
++    QTRY_COMPARE(outputPixel(second), black);
++    QVERIFY(resumeGreeter());
++    UNLOCK;
++
++    producer.bindProducer();
++    QVERIFY(producer.sync());
++    const auto rebound = producer.outputs.value(first->name());
++    QVERIFY(rebound.generation > previous.generation);
++    {
++        LockWallpaperFixture::Buffer replacement;
++        QVERIFY(replacement.create(producer.shm, rebound.size, red, WL_SHM_FORMAT_XRGB8888));
++        producer.invalidate(rebound, 1);
++        producer.submit(rebound, 1, replacement);
++        QVERIFY(producer.sync());
++        QCOMPARE(replacement.releases, 1);
++    }
++    dispatch->setEnabled(false);
++    LOCK;
++    QTRY_COMPARE(outputPixel(first), red);
++    QTRY_COMPARE(outputPixel(second), black);
+     producer.disconnect();
+     display->dispatchEvents();
+     QTRY_COMPARE(outputPixel(first), black);
+@@ -812,7 +838,8 @@ void LockScreenTest::testPlasmaWallpaperProducer()
      const QByteArray scenario = qgetenv("LOCK_TEST_PRIVATE_SCENARIO");
      const bool lateGrant = scenario == "late-grant";
      const bool desktopGrant = scenario == "desktop-grant";
@@ -12,7 +45,7 @@ index bb44dbd..2f7712b 100644
      if (scenario == "mixed-scale") {
          QCOMPARE(outputs[0]->scale(), 1.0);
          QCOMPARE(outputs[1]->scale(), 1.5);
-@@ -846,8 +847,8 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -846,8 +873,8 @@ void LockScreenTest::testPlasmaWallpaperProducer()
      if (lateGrant) {
          QVERIFY(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, grantSockets) == 0);
      }
@@ -23,7 +56,7 @@ index bb44dbd..2f7712b 100644
      auto env = QProcessEnvironment::systemEnvironment();
      env.remove(QStringLiteral("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER"));
      env.remove(QStringLiteral("WAYLAND_SOCKET"));
-@@ -856,7 +857,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -856,7 +883,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
      env.remove(QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"));
      env.remove(QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET"));
      env.remove(QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_DESKTOP_CONNECTION"));
@@ -35,7 +68,7 @@ index bb44dbd..2f7712b 100644
          env.insert(QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_DESKTOP_CONNECTION"), QStringLiteral("1"));
      } else {
          env.insert(lateGrant ? QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET") : QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"),
-@@ -881,7 +885,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -881,7 +911,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          const auto image = scene->cachedLockWallpaper(outputs[index]);
          return image.isNull() ? QColor() : image.pixelColor(10, 10);
      };
@@ -44,7 +77,7 @@ index bb44dbd..2f7712b 100644
          QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
          QTRY_VERIFY(bus->isServiceRegistered(QStringLiteral("org.kde.plasmashell")).value());
          QTRY_VERIFY(outputPixel(outputs[0]) != QColor(Qt::black));
-@@ -915,7 +919,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -915,7 +945,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          }
          QVERIFY(setWallpaper(plugin, config, i));
      }
@@ -53,7 +86,7 @@ index bb44dbd..2f7712b 100644
          QTRY_COMPARE(outputPixel(outputs[0]), expected[0]);
          QTRY_COMPARE(outputPixel(outputs[1]), expected[1]);
          QVERIFY(!framePixel(0).isValid());
-@@ -985,8 +989,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -985,8 +1015,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          QCOMPARE(outputPixel(outputs[1]), expected[1]);
          QVERIFY(server->publishLockWallpaperProducer(scene, owner));
      }
@@ -66,7 +99,7 @@ index bb44dbd..2f7712b 100644
 
      auto desktop = showWindow();
      QVERIFY(desktop.window);
-@@ -1056,6 +1062,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -1056,6 +1088,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          }
          QVERIFY(server->isScreenLocked());
      };
@@ -77,6 +110,39 @@ index bb44dbd..2f7712b 100644
      if (lateGrant || desktopGrant || scenario == "handoff" || scenario == "mixed-scale") {
          checkLock(expected[0], expected[1], true);
          return;
+diff --git a/autotests/integration/lockwallpaperfixture.h b/autotests/integration/lockwallpaperfixture.h
+index 921ffdb..6db1062 100644
+--- a/autotests/integration/lockwallpaperfixture.h
++++ b/autotests/integration/lockwallpaperfixture.h
+@@ -110,6 +110,18 @@ public:
+         }
+     };
+
++    void detachProducer()
++    {
++        kwin_lock_wallpaper_v1_destroy(std::exchange(producer, nullptr));
++        outputs.clear();
++    }
++
++    void bindProducer()
++    {
++        producer = static_cast<kwin_lock_wallpaper_v1 *>(wl_registry_bind(registry, global, &kwin_lock_wallpaper_v1_interface, 1));
++        kwin_lock_wallpaper_v1_add_listener(producer, &producerListener, this);
++    }
++
+     void submit(const Output &output, uint32_t revision, Buffer &buffer)
+     {
+         kwin_lock_wallpaper_v1_submit(producer, output.token, output.generation, revision, buffer.buffer);
+@@ -141,8 +153,7 @@ private:
+             auto *self = static_cast<LockWallpaperFixture *>(data);
+             if (qstrcmp(interface, kwin_lock_wallpaper_v1_interface.name) == 0) {
+                 self->global = name;
+-                self->producer = static_cast<kwin_lock_wallpaper_v1 *>(wl_registry_bind(registry, name, &kwin_lock_wallpaper_v1_interface, 1));
+-                kwin_lock_wallpaper_v1_add_listener(self->producer, &producerListener, self);
++                self->bindProducer();
+             } else if (qstrcmp(interface, wl_shm_interface.name) == 0) {
+                 self->shm = static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
+             }
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 19c176c..24dc397 100644
 --- a/src/CMakeLists.txt
@@ -90,10 +156,26 @@ index 19c176c..24dc397 100644
  endif()
 
 diff --git a/src/lockwallpaperproducer.cpp b/src/lockwallpaperproducer.cpp
-index 6c266e8..0babc07 100644
+index 6c266e8..4221e55 100644
 --- a/src/lockwallpaperproducer.cpp
 +++ b/src/lockwallpaperproducer.cpp
-@@ -99,6 +99,11 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_destroy_resource(Resource *re
+@@ -94,11 +94,25 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_bind_resource(Resource *resou
+
+ void LockWallpaperProducer::kwin_lock_wallpaper_v1_destroy_resource(Resource *resource)
+ {
+-    if (m_resource == resource) {
+-        m_resource = nullptr;
++    if (m_resource != resource) {
++        return;
++    }
++    m_resource = nullptr;
++    // The connection and grant may survive; the next binding starts fresh.
++    for (auto &[token, state] : m_outputs) {
++        ++state.generation;
++        state.revision = 0;
++        if (m_scene) {
++            m_scene->setLockWallpaper(state.output, {});
++        }
      }
  }
 
