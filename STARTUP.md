@@ -347,9 +347,17 @@ process FDs and compares live processes, MainPID, active state, and
 invocation; replies from unexpected senders are rejected. In the Fedora
 guest it resolved the same wrapper and compositor before and after
 a managed shell restart, matched the new shell, and denied a disposable
-alternate bus. A snapshot cannot replace ongoing watches. Next, use it in KWin to select and
-retire a shell connection and in Plasma to approve the connected
-compositor before it binds or sends pixels.
+alternate bus. A snapshot cannot replace ongoing watches.
+
+The Qt monitor prototype watches bus names, relevant unit properties
+and retained process FDs, drops asynchronous results from retired
+epochs, and expires a snapshot if it cannot refresh it. The disposable
+Fedora test observed old shell → no identity → new shell during a
+guest-only restart. The live image's shell sometimes stalls on SIGTERM,
+so that test uses a guest-only runtime drop-in limiting the stop phase
+to five seconds. This verifies monitor retirement and renewal, not a
+producer grant or cache effect. Next, wire the monitor into KWin and
+Plasma, keeping the normal Wayland display independent of the grant.
 
 ## Implementation acceptance tests
 

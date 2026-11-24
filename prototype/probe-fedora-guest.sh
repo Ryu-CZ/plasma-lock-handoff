@@ -13,6 +13,13 @@ cc -std=gnu17 -Wall -Wextra -Werror "$source_dir/probe-managed-peer.c" \
     -o guest/peer $(pkg-config --cflags --libs libsystemd wayland-client)
 c++ -std=c++20 -Wall -Wextra -Werror "$source_dir/managed-identity.cpp" \
     "$source_dir/probe-managed-identity.cpp" -o guest/resolver $(pkg-config --cflags --libs libsystemd wayland-client)
+"$(pkg-config --variable=libexecdir Qt6Core)/moc" "$source_dir/managed-identity-monitor.h" -o guest/moc-monitor.cpp
+# The monitor uses public Qt 6 APIs only; Fedora's live image has an older Qt
+# minor than the host headers. Do not carry this probe-only flag into Plasma.
+c++ -std=c++20 -fPIC -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror -I"$source_dir" "$source_dir/managed-identity.cpp" \
+    "$source_dir/managed-identity-monitor.cpp" "$source_dir/probe-managed-monitor.cpp" guest/moc-monitor.cpp \
+    -o guest/monitor $(pkg-config --cflags --libs libsystemd Qt6DBus Qt6Concurrent)
+rm guest/moc-monitor.cpp
 cp "$source_dir/probe-managed-restart.sh" guest/restart.sh
 iso=Fedora-KDE-Desktop-Live-45-1.4.x86_64.iso
 [[ -f "$iso" ]]
@@ -63,9 +70,10 @@ else:
 s.sendall(b'stty -echo\n')
 command = (
     'mkdir -p /mnt/probe; mount -o ro /dev/vda1 /mnt/probe && '
-    'u=$(id -u liveuser) && '
-    'for i in $(seq 1 100); do '
-    'runuser -u liveuser -- env XDG_RUNTIME_DIR=/run/user/$u systemctl --user is-active --quiet plasma-plasmashell.service && break; sleep 1; done && '
+    'for i in $(seq 1 90); do '
+    'u=$(id -u liveuser 2>/dev/null) && '
+    'runuser -u liveuser -- env XDG_RUNTIME_DIR=/run/user/$u systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null && break; sleep 1; done && '
+    'test -n "$u" && '
     'session=$(loginctl show-user "$u" -p Display --value) && '
     'type=$(loginctl show-session "$session" -p Type --value) && echo "Session type: $type" && test "$type" = wayland && '
     'rpm -q plasma-workspace kwin systemd dbus-broker && '
