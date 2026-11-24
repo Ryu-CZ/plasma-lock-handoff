@@ -1,5 +1,5 @@
 diff --git a/src/lockwallpaperproducer.cpp b/src/lockwallpaperproducer.cpp
-index 0babc07..3b984ab 100644
+index 0babc07..c1aff0b 100644
 --- a/src/lockwallpaperproducer.cpp
 +++ b/src/lockwallpaperproducer.cpp
 @@ -66,6 +66,9 @@ void LockWallpaperProducer::retire()
@@ -12,7 +12,17 @@ index 0babc07..3b984ab 100644
      m_owner = nullptr;
      m_resource = nullptr;
      if (m_scene) {
-@@ -208,5 +211,8 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_submit(Resource *resource, ui
+@@ -163,6 +166,9 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_invalidate(Resource *resource
+ {
+     auto *state = findOutput(resource, token, generation);
+     if (state && revision > state->revision) {
++        if (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_TRACE") == 1) {
++            qInfo().nospace() << "Guest wallpaper invalidated: " << state->output->name();
++        }
+         state->revision = revision;
+         m_scene->setLockWallpaper(state->output, {});
+     }
+@@ -208,5 +214,8 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_submit(Resource *resource, ui
          }
      }
      m_scene->setLockWallpaper(state->output, image);
@@ -21,3 +31,109 @@ index 0babc07..3b984ab 100644
 +    }
  }
  }
+diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
+index 3264377..9c410d7 100644
+--- a/src/wayland_server.cpp
++++ b/src/wayland_server.cpp
+@@ -23,9 +23,16 @@
+ #include "layershellv1integration.h"
+ #include "layershellv1window.h"
+ #include "lockwallpaperproducer.h"
++#include "backends/virtual/virtual_backend.h"
++#include "backends/virtual/virtual_egl_backend.h"
++#include "core/renderloop_p.h"
++#include "cursor.h"
++#include "effect/effecthandler.h"
++#include "opengl/gltexture.h"
++#include <QSocketNotifier>
++#include <QTimer>
+ #if HAVE_SYSTEMD
+ #include "managed-identity-monitor.h"
+-#include "effect/effecthandler.h"
+ #include <QDBusConnection>
+ #endif
+ #include "main.h"
+@@ -666,6 +673,83 @@ void WaylandServer::initWorkspace()
+
+     if (kwinApp()->supportsLockScreen()) {
+         initScreenLocker();
++#if KWIN_BUILD_SCREENLOCKER
++        if (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1
++            && qobject_cast<VirtualBackend *>(kwinApp()->outputBackend())) {
++            auto sampled = std::make_shared<QSet<RenderLoop *>>();
++            auto loops = std::make_shared<QList<RenderLoop *>>();
++            auto armed = std::make_shared<bool>(false);
++            connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, [this, loops, sampled, armed] {
++                auto *dispatch = m_display->findChild<QSocketNotifier *>();
++                if (!dispatch || !effects || !loops->isEmpty()) {
++                    return;
++                }
++                sampled->clear();
++                *armed = false;
++                effects->unloadAllEffects();
++                Cursors::self()->hideCursor();
++                dispatch->setEnabled(false);
++                for (auto *output : workspace()->outputs()) {
++                    auto *loop = output->backendOutput()->renderLoop();
++                    loops->append(loop);
++                    loop->inhibit();
++                }
++            });
++            auto *resume = new QTimer(this);
++            resume->setInterval(1);
++            connect(this, &WaylandServer::lockStateChanged, resume, [this, resume, loops] {
++                if (isScreenLocked() && !loops->isEmpty()) {
++                    resume->start();
++                }
++            });
++            connect(resume, &QTimer::timeout, this, [resume, loops, armed] {
++                if (std::ranges::all_of(*loops, [](RenderLoop *loop) { return RenderLoopPrivate::get(loop)->pendingFrameCount == 0; })) {
++                    resume->stop();
++                    *armed = true;
++                    for (auto *loop : std::exchange(*loops, {})) {
++                        loop->uninhibit();
++                    }
++                    effects->scene()->addRepaintFull();
++                }
++            });
++            for (auto *output : outputs) {
++                auto *backend = output->backendOutput();
++                auto *loop = backend->renderLoop();
++                connect(loop, &RenderLoop::framePresented, this, [this, output, backend, loop, sampled, armed, total = outputs.size()] {
++                    auto *dispatch = m_display->findChild<QSocketNotifier *>();
++                    if (!*armed || !isScreenLocked() || !dispatch || dispatch->isEnabled() || sampled->contains(loop)) {
++                        return;
++                    }
++                    sampled->insert(loop);
++                    const auto layers = Compositor::self()->backend()->compatibleOutputLayers(backend);
++                    const auto cached = effects->scene()->cachedLockWallpaper(output);
++                    QImage rendered;
++                    if (!layers.isEmpty() && effects->makeOpenGLContextCurrent()) {
++                        if (const auto texture = static_cast<VirtualEglLayer *>(layers.front())->texture()) {
++                            rendered = texture->toImage();
++                        }
++                    }
++                    const bool matched = !cached.isNull() && !rendered.isNull() && cached.pixelColor(10, 10) == rendered.pixelColor(10, 10);
++                    if (!matched) {
++                        qInfo().nospace() << "Guest sample diagnostics: cache=" << !cached.isNull() << " rendered=" << !rendered.isNull()
++                                          << " expected=" << (cached.isNull() ? QString() : cached.pixelColor(10, 10).name())
++                                          << " actual=" << (rendered.isNull() ? QString() : rendered.pixelColor(10, 10).name());
++                    }
++                    const auto *focus = seat()->focusedKeyboardSurface();
++                    qInfo().nospace() << "Guest first locked presentation: " << output->name() << " match=" << matched
++                                      << " desktopFocus=" << bool(focus && focus->client() != screenLockerClientConnection());
++                    if (sampled->size() == total) {
++                        dispatch->setEnabled(true);
++                    }
++                });
++            }
++            connect(workspace(), &Workspace::windowAdded, this, [](Window *window) {
++                if (window->isLockScreen()) {
++                    qInfo("Guest greeter above layer: %d", window->layer() == AboveLayer);
++                }
++            });
++        }
++#endif
+     }
+
+     if (auto backend = qobject_cast<DrmBackend *>(kwinApp()->outputBackend())) {

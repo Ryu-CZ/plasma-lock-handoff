@@ -384,9 +384,14 @@ same-user `plasmashell --replace` in a transient unit. Its PID held the
 name throughout the observation, the resolver rejected it, KWin
 retired the managed producer and accepted no cache from the replacement.
 The expected managed unit then reclaimed the name and cached both outputs.
-The guest proof uses output/PID journal markers, not pixel
-or timing measurements. The headless integration suite provides the
-first-frame, stale-resource, keyboard and stacking evidence separately.
+The managed first-frame probe initially saw black: systemd repeated
+unchanged user-manager properties and the watcher retired a still-valid
+grant. With KWin's watcher comparing the reported values against the
+active snapshot, both first newly rendered frames matched their caches
+before greeter mapping. Neither had desktop keyboard focus and the
+greeter mapped above. Readback was in memory, with no image saved; this
+does not measure native timing or inject keys. The same watcher change
+is included in the Plasma patch, but this guest rerun rebuilt only KWin.
 
 For a matching CachyOS package snapshot and the cached QEMU/keyring
 setup, apply `kwin-6.8.3-managed-wallpaper-guest-trace.patch` last and
@@ -413,7 +418,7 @@ locked. Do not save private pixels or request unlock.
 | --- | --- |
 | Managed startup | Patched `plasma-kwin_wayland.service` and `plasma-plasmashell.service` filled both caches in the matched-runtime guest. The runner starts the named units explicitly; display-manager boot is not covered. |
 | Late grant and stale resources | The isolated real-shell `desktop-grant` fixture verifies late announcement, rebind and rejection of stale requests on normal Wayland connections. Delaying production authorization has not been tested. |
-| First locked presentation and input | Fixtures check both outputs, valid wallpaper and black fallback, keyboard isolation and greeter stacking. The valid managed guest reports cache state only; it does not yet check first-frame pixels or input. |
+| First locked presentation and input | Fixtures check both outputs, valid wallpaper and black fallback, keyboard delivery isolation and greeter stacking. The managed guest also checks first pre-greeter frames against the cached pixels, absence of desktop keyboard focus, and the greeter layer. The guest does not inject keys. |
 | Explicit restart unlocked | The matched-runtime guest verifies old producer retirement before the replacement fills both caches. Automatic restart on crash is not covered. |
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
 | Races and bus loss | Pending resolution across owner changes, bus loss, and reconnect require tests of stale authorization and bounded retirement. |

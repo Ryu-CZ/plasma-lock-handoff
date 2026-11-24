@@ -30,7 +30,7 @@ mkdir -p /home/probe/.config/systemd/user/{plasma-kwin_wayland,plasma-plasmashel
 kwin=/home/probe/.config/systemd/user/plasma-kwin_wayland.service.d/probe.conf
 shell=/home/probe/.config/systemd/user/plasma-plasmashell.service.d/probe.conf
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wrapper --virtual --width 1280 --height 1024 --output-count 2' \
-    'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
+    'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
     'Environment=PATH=/opt/probe/bin:/usr/bin LD_LIBRARY_PATH=/opt/probe/lib KWIN_DRM_DEVICES=/dev/udmabuf LIBGL_ALWAYS_SOFTWARE=1' >"$kwin"
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --no-respawn' \
     'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 QT_QPA_PLATFORM=wayland' \
@@ -116,6 +116,17 @@ for ((i=0; i<50; ++i)); do
     sleep 0.2
 done
 [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+for ((i=0; i<60; ++i)); do
+    logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+    grep -Fxq 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs" \
+        && grep -Fxq 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs" \
+        && grep -Fxq 'Guest greeter above layer: 1' <<<"$logs" && break
+    sleep 0.2
+done
+grep -E 'Guest first locked presentation|Guest greeter above layer|Guest sample diagnostics|Guest wallpaper invalidated|Guest identity|Guest owner change|Guest unit notification|Managed wallpaper' <<<"$logs" | tail -35
+grep -Fx 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs"
+grep -Fx 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs"
+grep -Fx 'Guest greeter above layer: 1' <<<"$logs"
 user systemctl --user restart plasma-plasmashell.service
 locked=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 [[ $locked != "$new" && $locked != 0 ]]

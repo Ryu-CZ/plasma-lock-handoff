@@ -232,10 +232,10 @@ index 7d249db..d60017b 100644
 
 diff --git a/shell/managed-identity-monitor.cpp b/shell/managed-identity-monitor.cpp
 new file mode 100644
-index 0000000..e31876e
+index 0000000..d85193e
 --- /dev/null
 +++ b/shell/managed-identity-monitor.cpp
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,222 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#include "managed-identity-monitor.h"
 +
@@ -371,8 +371,28 @@ index 0000000..e31876e
 +    }
 +    const auto changed = qdbus_cast<QVariantMap>(args.at(1));
 +    const auto removed = args.at(2).toStringList();
-+    for (const auto &key : {u"ActiveState"_s, u"SubState"_s, u"InvocationID"_s, u"MainPID"_s}) {
-+        if (changed.contains(key) || removed.contains(key)) {
++    const Service *service = nullptr;
++    if (m_active) {
++        if (unit == u"plasma_2dplasmashell_2eservice") {
++            service = &m_active->shell;
++        } else if (unit == u"plasma_2dkwin_5fwayland_2eservice") {
++            service = &m_active->wrapper;
++        } else {
++            service = &m_active->userManager;
++        }
++    }
++    // systemd can repeat values after unrelated jobs. Only exact matches
++    // against an active snapshot may be ignored; pending lookups stay guarded.
++    const QVariantMap expected = service
++        ? QVariantMap{{u"ActiveState"_s, u"active"_s},
++                      {u"MainPID"_s, service->mainPid},
++                      {u"InvocationID"_s, QByteArray(reinterpret_cast<const char *>(service->invocation.data()), service->invocation.size())}}
++        : QVariantMap{};
++    for (const auto &key : {u"ActiveState"_s, u"InvocationID"_s, u"MainPID"_s}) {
++        if (removed.contains(key)
++            || (changed.contains(key) && (!expected.contains(key)
++                || changed.value(key).metaType() != expected.value(key).metaType()
++                || changed.value(key) != expected.value(key)))) {
 +            invalidate();
 +            return;
 +        }

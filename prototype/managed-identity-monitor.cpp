@@ -133,8 +133,28 @@ void Monitor::unitChanged(const QDBusMessage &message)
     }
     const auto changed = qdbus_cast<QVariantMap>(args.at(1));
     const auto removed = args.at(2).toStringList();
-    for (const auto &key : {u"ActiveState"_s, u"SubState"_s, u"InvocationID"_s, u"MainPID"_s}) {
-        if (changed.contains(key) || removed.contains(key)) {
+    const Service *service = nullptr;
+    if (m_active) {
+        if (unit == u"plasma_2dplasmashell_2eservice") {
+            service = &m_active->shell;
+        } else if (unit == u"plasma_2dkwin_5fwayland_2eservice") {
+            service = &m_active->wrapper;
+        } else {
+            service = &m_active->userManager;
+        }
+    }
+    // systemd can repeat values after unrelated jobs. Only exact matches
+    // against an active snapshot may be ignored; pending lookups stay guarded.
+    const QVariantMap expected = service
+        ? QVariantMap{{u"ActiveState"_s, u"active"_s},
+                      {u"MainPID"_s, service->mainPid},
+                      {u"InvocationID"_s, QByteArray(reinterpret_cast<const char *>(service->invocation.data()), service->invocation.size())}}
+        : QVariantMap{};
+    for (const auto &key : {u"ActiveState"_s, u"InvocationID"_s, u"MainPID"_s}) {
+        if (removed.contains(key)
+            || (changed.contains(key) && (!expected.contains(key)
+                || changed.value(key).metaType() != expected.value(key).metaType()
+                || changed.value(key) != expected.value(key)))) {
             invalidate();
             return;
         }
