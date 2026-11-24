@@ -189,12 +189,60 @@ built source. Only the test fixture opens the private connection today;
 Plasma still uses the experimental D-Bus path in the smoke test. No
 visible session or host capture was used for this milestone.
 
+### Real Plasma publisher (headless)
+
+Apply [Plasma's private publisher patch](patches/plasma-workspace-6.8.3-private-lock-wallpaper.patch)
+after the two earlier Plasma patches, and apply
+[KWin's Plasma integration test patch](patches/kwin-6.8.3-plasma-lock-wallpaper-test.patch)
+after the two earlier KWin patches. Build as above. With the private
+KScreenLocker prefix, run:
+
+```sh
+LD_LIBRARY_PATH="$PWD/locker-prefix/lib" \
+KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1 \
+LOCK_TEST_PRIVATE=1 \
+bash prototype/test-integration.sh "$PWD/kwin-build/bin" "$PWD/workspace-build/bin/plasmashell"
+```
+
+For the image variant, set `LOCK_TEST_WALLPAPER_IMAGE` as above and stage
+the patched wallpaper QML in a local data directory (adjust the source path
+to your patched Plasma Workspace checkout):
+
+```sh
+data="$PWD/wallpaper-data"
+package="$data/plasma/wallpapers/org.kde.image"
+mkdir -p "$package"
+cp -a /usr/share/plasma/wallpapers/org.kde.image/. "$package/"
+cp plasma-workspace/wallpapers/image/imagepackage/contents/ui/{main,ImageStackView}.qml "$package/contents/ui/"
+export XDG_DATA_DIRS="$data:${XDG_DATA_DIRS:-/usr/share}"
+```
+
+The image test uses two generated images in Plasma for exact pixel
+assertions; the greeter uses the provided image. An unpatched image
+plugin does not announce readiness, so private image publishing fails
+closed. The test launches only the selected
+shell with a private inherited socket, keeps its ordinary desktop
+connection separate, and disables both ends of the legacy pixel transport.
+D-Bus is still used to configure test wallpapers on the private bus.
+The test holds the greeter back for the first newly rendered locked frame
+checks and does not save frame images.
+
+Two final solid-color runs and three image runs each passed all seven
+fixture/regression checks and the real-shell test. The test checks wallpaper
+replacement, invalidation on switching to an unsupported plugin,
+republishing after resize, and black fallback after terminating Plasma.
+The separate legacy D-Bus smoke test still passes. This is a headless test launcher, not a production
+session integration. In particular, production needs a stable binding
+between the shell's screen and the compositor output across replug, and a
+way to retry a publication that was ignored during lock.
+
 ### Production decision
 
 Do not promote the RGB D-Bus prototype to a production interface.
 [TRANSPORT.md](TRANSPORT.md) maps the relevant existing APIs and describes
-the private endpoint verified with the bounded SHM fixture. GPU sharing
-and production launch integration are follow-ups, not verified behavior.
+the private endpoint verified with both the bounded SHM fixture and a
+real Plasma publisher. GPU sharing and production launch integration are
+follow-ups, not verified behavior.
 
 Keep unlock separate. Retaining a greeter image would need its own review
 of what is retained and when desktop input is restored. No unlock change

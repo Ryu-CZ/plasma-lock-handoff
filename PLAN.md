@@ -35,9 +35,11 @@ are tested against the live compositor.
    generation tracking, explicit buffer lifetimes, and a safe fallback.
    The [transport proposal](TRANSPORT.md) defines the first milestone:
    an isolated private Wayland endpoint with a SHM fixture and lifecycle
-   tests. That milestone passed headlessly. Next, wire Plasma's wallpaper
-   capture and session-launch path to the endpoint in an isolated session;
-   GPU sharing remains separate. Keep unlock out of this patch series.
+   tests. The fixture and real Plasma publisher now pass on two headless
+   outputs with legacy D-Bus pixel transfer disabled. Next, review how a
+   production session would grant and renew the private connection and
+   bind shell screens to compositor outputs. GPU sharing and unlock
+   remain separate.
 
 ## Vision check
 

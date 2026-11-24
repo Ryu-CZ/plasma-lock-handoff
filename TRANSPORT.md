@@ -1,9 +1,10 @@
 # Production transport proposal
 
-**Status: KWin endpoint and SHM fixture verified on virtual outputs.**
-Plasma still uses the experimental RGB D-Bus transport. No production
-launch integration, GPU sharing, or changes to the lock/unlock state
-machine were made.
+**Status: KWin endpoint, SHM fixture, and real Plasma publisher verified
+on virtual outputs.** The headless test launcher passes the private socket
+directly to the patched shell. The old RGB D-Bus transport is retained
+for its separate reference smoke test. No production launch integration,
+GPU sharing, or changes to the lock/unlock state machine were made.
 
 ## Existing code to build on (Plasma 6.8.3)
 
@@ -112,6 +113,8 @@ SHM colors through the private endpoint with the greeter held back:
   cached image, and disconnect drops both caches without affecting the
   lock. Black is expected where no valid cache remains.
 
-Only then wire the Plasma helper and session launcher. Measure transfer
-and rendering costs before choosing a GPU transport. Physical-display
-review remains separate; see [VISUAL-CHECK.md](VISUAL-CHECK.md).
+The headless Plasma helper now exercises this channel end to end.
+Production shell startup/restart, durable screen association, and retry
+after ignored locked publications are open. Measure transfer and rendering
+costs before choosing a GPU transport. Physical-display review remains
+separate; see [VISUAL-CHECK.md](VISUAL-CHECK.md).
