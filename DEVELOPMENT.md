@@ -199,7 +199,9 @@ after the two earlier Plasma patches, and apply
 after the two earlier KWin patches. For the existing-connection scenario,
 also apply the [Plasma](patches/plasma-workspace-6.8.3-desktop-wallpaper-grant-test.patch)
 and [KWin](patches/kwin-6.8.3-desktop-wallpaper-grant-test.patch) desktop
-grant test patches last. Build as above. Stage the patched image
+grant test patches, then apply the [Plasma](patches/plasma-workspace-6.8.3-managed-wallpaper-grant.patch)
+and [KWin](patches/kwin-6.8.3-managed-wallpaper-grant.patch) managed-grant
+patches last. Build as above. Stage the patched image
 wallpaper QML before running either variant: Plasma's default desktop
 may use the image plugin even when the test greeter uses a solid color.
 With the private KScreenLocker prefix, run:
@@ -238,8 +240,8 @@ greeter maps: the desktop loses keyboard focus and receives neither key
 event during lock. The mapped greeter is in the above layer and stacks
 above the test desktop window.
 
-Solid-color and image runs each passed all six real-shell scenarios with
-the patched QML staged. The late-grant test waits until both configured
+All seven real-shell scenarios passed with both solid-color and image
+wallpapers and the patched QML staged. The late-grant test waits until both configured
 wallpapers are visible and verifies there is no private cache. It then
 passes the producer FD over an inherited test-only socket without changing
 either view or wallpaper. Both outputs publish and retain their expected
@@ -261,12 +263,14 @@ logical target, the 100% and 150% outputs both receive correctly sized
 frames and show the right wallpaper on the first newly rendered locked
 presentation. Desktop keyboard isolation and greeter stacking also pass.
 Handoff, mixed-scale handoff, late grant, desktop grant,
-unsupported-plugin revocation, and publisher disconnect each run in their own headless compositor with a fresh home, configuration,
+unsupported-plugin revocation, publisher disconnect, and unmanaged denial each run in their own headless compositor with a fresh home, configuration,
 runtime directory and private bus. Each exits while locked, without
 requesting unlock or entering credentials. The disconnect scenario also
 checks replacement and republishing after resize. The existing fixture
-and legacy D-Bus smoke tests remain a separate runner mode. This is a headless test launcher, not a production
-session integration. In particular, production needs a stable binding
+and legacy D-Bus smoke tests remain a separate runner mode. In
+`managed-denied`, both binaries opt in, but the disposable non-systemd
+bus qualifies for no grant: lock stays black on both outputs until
+the greeter maps. This launcher cannot establish managed success. In particular, production needs a stable binding
 between the shell's screen and the compositor output across replug, and a
 way to retry a publication that was ignored during lock.
 

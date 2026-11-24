@@ -64,11 +64,14 @@ printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>'
 
 if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
     # Each scenario exits its own compositor while still locked.
-    for scenario in handoff mixed-scale late-grant desktop-grant revoke disconnect; do
+    for scenario in handoff mixed-scale late-grant desktop-grant revoke disconnect managed-denied; do
         echo "Private wallpaper scenario: $scenario"
         session="$tmp/$scenario"
         mkdir -p -m 700 "$session"/{runtime,config,cache,data,state}
         cp "$XDG_CONFIG_HOME/kscreenlockerrc" "$session/config/"
+        managed=0
+        [[ $scenario != managed-denied ]] || managed=1
+        KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER="$managed" \
         HOME="$session" XDG_RUNTIME_DIR="$session/runtime" XDG_CONFIG_HOME="$session/config" \
             XDG_CACHE_HOME="$session/cache" XDG_DATA_HOME="$session/data" XDG_STATE_HOME="$session/state" \
             QT_QPA_PLATFORM=offscreen timeout -k 3 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \

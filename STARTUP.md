@@ -356,8 +356,16 @@ Fedora test observed old shell → no identity → new shell during a
 guest-only restart. The live image's shell sometimes stalls on SIGTERM,
 so that test uses a guest-only runtime drop-in limiting the stop phase
 to five seconds. This verifies monitor retirement and renewal, not a
-producer grant or cache effect. Next, wire the monitor into KWin and
-Plasma, keeping the normal Wayland display independent of the grant.
+producer grant or cache effect. The managed-grant patches wire the monitor into both 6.8.3 binaries.
+KWin selects only one matching accepted socket and retires the
+producer on identity loss. Plasma checks its own session-bus owner
+and the current Wayland wrapper PIDFD before binding, using Qt's
+registry notifications rather than dispatching the display itself.
+Both are opt-in (`KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1`,
+`PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1`) and compiled only
+with libsystemd. The standalone guest monitor test does not prove
+managed grant success, compositor reconnect, or cache revocation
+in a patched systemd-managed session.
 
 ## Implementation acceptance tests
 
