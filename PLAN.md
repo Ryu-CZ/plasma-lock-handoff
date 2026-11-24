@@ -38,9 +38,10 @@ are tested against the live compositor.
    an isolated private Wayland endpoint with a SHM fixture and lifecycle
    tests. The fixture and real Plasma publisher now pass on two headless
    outputs with legacy D-Bus pixel transfer disabled, including mixed
-   100%/150% scaling. Next, check the transition on the user's display
-   with their usual theme before pursuing production launch integration.
-   GPU sharing and unlock remain separate.
+   100%/150% scaling. The user's custom lock screen passed the nested
+   visual check on the observed output. The [startup design](STARTUP.md)
+   specifies managed shell grant/renewal; implementation and isolated
+   service lifecycle tests are next. GPU sharing and unlock remain separate.
 
 ## Vision check
 

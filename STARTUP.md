@@ -1,0 +1,159 @@
+# Private wallpaper startup and restart design
+
+**Design only.** First implementation target: a single, systemd-managed
+Plasma Wayland session per user bus. Do not change who starts KWin or
+Plasma, or make either wait on wallpaper. Classic startup, unmanaged
+shells, ambiguous compositor identity, and missing authorization
+primitives get no wallpaper grant. The normal lock screen still works.
+This scope does not solve durable output IDs or resubmission after lock.
+
+## What starts today (v6.8.3)
+
+- `login-sessions/plasmawayland.desktop.cmake` starts
+  `startplasma-wayland` through `plasma-dbus-run-session-if-needed`.
+  `startkde/startplasma.cpp::startPlasmaSession` starts
+  `plasma-workspace-wayland.target` on the systemd path. That target
+  requires KWin and the workspace target; the latter requires
+  `plasma-core.target`, which wants `plasma-plasmashell.service` and is
+  ordered after the KWin service. This is not a parent-child FD path.
+- KWin's `plasma-kwin_wayland.service.in` runs the wrapper with
+  `--xwayland` and names `org.kde.KWinWrapper`; the actual compositor
+  exports `org.kde.KWin` in `src/dbusinterface.cpp`. Authenticate the
+  compositor peer, not the wrapper's PID as if it were the
+  compositor. The wrapper creates the listening socket, passes it to
+  KWin via `--wayland-fd` and exports its `WAYLAND_DISPLAY`
+  (`src/helpers/wayland_wrapper/kwin_wrapper.cpp`).
+- `shell/plasma-plasmashell.service.in` runs `plasmashell --no-respawn`
+  with `Type=dbus`, `BusName=org.kde.plasmashell`, and
+  `Restart=on-failure` (three starts per 60 seconds). A service restart
+  runs a fresh process. In `shell/main.cpp`, `KDBusService` registers
+  the unique shell name before `corona.init()`; `--replace` requests
+  replacement of that name, not transfer of an FD or a service
+  invocation. With respawn allowed the shell uses KCrash; the GL failure
+  path can also start a detached shell. Neither path automatically
+  authorizes that new process. For this feature, supported replacement
+  is a restart through the service manager, not a standalone
+  `plasmashell --replace`.
+- Classic startup launches `plasma_session`, which starts
+  `kwin_wayland_wrapper` and uses phased autostart
+  (`startkde/plasma-session/startup.cpp`); the shell desktop entry runs
+  plain `plasmashell`. No production grant on that path in this design.
+- The existing fixture alone calls
+  `WaylandServer::createLockWallpaperConnection`, hands the child an
+  inherited FD and starts the shell. KWin creates a CLOEXEC socketpair,
+  makes one end a filtered Wayland client, and refuses a second owner.
+  `LockWallpaperProducer::setOwner` currently clears tokens and cached
+  images on client destruction. Plasma consumes the inherited FD before
+  its normal startup. None of that currently implements production
+  renewal.
+
+## Proposed grant
+
+Use **session D-Bus for a control-plane FD reply only**; wallpaper and
+output events stay on private Wayland SHM. No D-Bus pixel method in
+production. Keep the legacy and private producer paths mutually exclusive.
+
+1. After registering its shell service and connecting to normal Wayland,
+   Plasma asynchronously requests a producer FD, addressed to KWin's
+   **unique bus owner**, not a movable well-known destination. KWin
+   offers the method only on the supported Wayland boot path. Boilerplate
+   startup ordering does not grant authority: wait for a usable scene
+   and service manager state using bounded asynchronous startup retries,
+   never block shell or greeter startup. No inherited FD in production
+   and no FD in an environment, named socket, systemd FD store or file.
+2. On both sides use the bus's authenticated sender/owner metadata,
+   fetching connection credentials including a kernel process FD. Ask
+   the trusted user systemd manager (`GetUnitByPIDFD`) which unit owns
+   that still-live process. KWin requires the calling unique name to
+   currently own `org.kde.plasmashell` and that process to be the
+   **MainPID** of the active `plasma-plasmashell.service` invocation.
+   Check numeric PID against the authenticated process FD's live PID;
+   require unit membership independently so `Type=dbus` name ownership
+   alone cannot confer authority. Capture the unit's InvocationID.
+   Plasma requires the current `org.kde.KWin` owner to be live and in
+   `plasma-kwin_wayland.service` (the compositor is in the wrapper's
+   unit, not necessarily its MainPID). Obtain the peer process FD
+   (`SO_PEERPIDFD`) from the already connected normal Qt Wayland socket:
+   require that peer to be the trusted wrapper MainPID in the **same
+   KWin unit invocation** as the D-Bus responder. This is a proposed
+   check on the wrapper-owned listening path, not an assumption that
+   the socket peer and compositor bus peer have the same PID. If Qt
+   cannot expose the connected socket or the kernel does not report
+   the expected wrapper peer, disable the feature. Reject inherited
+   `WAYLAND_SOCKET` and other unsupported connection paths.
+   Do not fall back to a numeric PID lookup alone, UID,
+   executable name, caller-supplied PID, or well-known name alone.
+3. Pin owner watches before taking snapshots. Revalidate ownership,
+   invocation, unit membership and liveness at grant, and discard
+   asynchronous results when their tracked epoch changes. Authorize at
+   most one endpoint per active producer at a time. Treat the user
+   manager, its unit configuration, the bus and managed binaries as
+   trusted parts of the session; this does not protect against someone
+   who can modify them or inject into those processes. Feature- and
+   compatibility-test process FDs and manager APIs; absent or unusable
+   credentials fail closed.
+4. KWin creates a fresh socketpair and sends the peer FD in the unicast
+   reply to the authenticated caller. Libwayland and the FD wrappers
+   take ownership explicitly; close all temporary copies on success
+   and error. Plasma checks the reply sender and current KWin epoch
+   before adopting a CLOEXEC descriptor into its dedicated Wayland
+   connection. Close on rejection, timeout, or construction failure;
+   revoke grants that never bind by a bounded deadline. Never inherit
+   the FD into detached replacements or subprocesses. No change to
+   normal Qt Wayland or the greeter's separate connection.
+
+## Revocation and renewal
+
+Track the grant by unique bus name, process FD and unit invocation.
+On owner change, process exit, loss of the bus/manager, service
+stop/restart or private connection loss, retire the old grant on KWin's
+event thread. Clear authorization, invalidate its cached images and
+destroy its private Wayland client; bind/request checks must fail for the
+old client as soon as the grant is retired. Guard callbacks with the
+grant epoch so a late disconnect cannot remove a new grant. Process FD
+readability and bus owner watches are needed even if a stray duplicate
+of the socket keeps Wayland EOF from arriving. Watch unit state and
+revalidate before granting to a new owner; simulate ordering/races in
+the implementation tests rather than relying on one notification order.
+
+Renew with a fresh connection and empty cache only after the new managed
+shell passes verification. A standalone replacement invalidates the old
+owner but does not qualify for a grant. If the service hits its start
+limit, the manager lookup fails, or no usable frame is published, the
+compositor uses black. No cache transfer between producers. If the
+greeter is already painting its own background, producer loss only
+removes the underlay. While locked, retirement still clears the cache
+and all submissions remain rejected, including those from a freshly
+authorized replacement. No change to prompt timing, desktop input
+filtering, authentication, or unlock.
+
+Alternatives: inheriting from KWin would require making KWin the shell's
+supervisor or adding a trusted launch broker and changing systemd
+ownership; a global activation environment or shared FD store risks
+stale or unrelated recipients. The ordinary Wayland socket and a
+well-known bus name are discoverable, not producer grants. A private
+reply preserves native shell supervision without either global capability.
+
+## Implementation acceptance tests (not run for this design)
+
+Use a disposable Wayland VM with a real user manager and private session
+bus for the unit tests below. Instrument grant epochs, credential and
+unit decisions, and cache state without dumping private pixels or FD
+payloads. Use synthetic colors and the existing first-presentation
+drain in virtual regressions. Each lock case starts independently and
+ends still locked; no credentials and no unlock request.
+
+| Case | Required evidence |
+| --- | --- |
+| Session boot | Real targets launch both services, the live shell MainPID alone receives one CLOEXEC FD, and the ordinary Wayland connection cannot see the private global. Without the broker, the shell and greeter still start; black underlay. |
+| Restart unlocked | Crash the managed shell and verify automatic restart; separately request a service restart. Observe retirement and empty cache before a new grant, then a different synthetic wallpaper from the new invocation and no old pixels at lock. |
+| Replacement denied | An unmanaged `--replace` can change the shell bus owner but receives no grant; the old grant and cache are retired even with an old socket duplicate retained. A later managed start must use a fresh endpoint. |
+| Improper grant | Deny another same-user client, another process in the unit that is not MainPID, a mismatched compositor, and missing process-FD/manager support. Check no FD in unrelated child processes. |
+| Races and failures | Delay credential replies across owner changes and force abrupt bus loss, FD reply/bind timeout, duplicate requests and service start-limit failure. Verify no stale grant survives, a late disconnect cannot clear a valid successor, and the lock still works with black fallback. |
+| Restart while locked | Start with a valid cache, lock, and restart the producer as separate cases before and after greeter mapping. Verify cache loss and no replacement underlay, prompt remains available, and desktop windows/input stay filtered. Finish locked. |
+
+Before deployment, verify the actual manager/bus API behavior on the
+target distro, the service PID/ownership transitions and their ordering
+under replacement, and reliable compositor association on the supported
+boot path. These are implementation gates, not claims demonstrated by
+the inherited-FD fixture or the nested visual review.

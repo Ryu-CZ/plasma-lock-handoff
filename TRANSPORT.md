@@ -114,7 +114,8 @@ SHM colors through the private endpoint with the greeter held back:
   lock. Black is expected where no valid cache remains.
 
 The headless Plasma helper now exercises this channel end to end.
-Production shell startup/restart, durable screen association, and retry
-after ignored locked publications are open. Measure transfer and rendering
+[Production startup and restart](STARTUP.md) has a source-checked
+design, not an implementation. Durable screen association and retry
+after ignored locked publications are also open. Measure transfer and rendering
 costs before choosing a GPU transport. Physical-display review remains
 separate; see [VISUAL-CHECK.md](VISUAL-CHECK.md).
