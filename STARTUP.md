@@ -102,6 +102,33 @@ production. Keep the legacy and private producer paths mutually exclusive.
    the FD into detached replacements or subprocesses. No change to
    normal Qt Wayland or the greeter's separate connection.
 
+## Attach the publisher after a late grant
+
+Today `DesktopView` creates its timer and connects publisher signals in
+its constructor only if `LockWallpaperConnection::instance()` already
+exists (or the legacy test path is enabled). Production must not rely on
+that ordering: the asynchronous reply can arrive after `ShellCorona`
+has created and rendered the desktop views.
+
+Create a session-local publisher controller before `corona.init()`. Its
+current connection and grant epoch are observable on the GUI thread.
+Every Wayland desktop view subscribes once at construction and immediately
+reads the current state, so both existing and future views attach. On
+attach, a view connects to that epoch's output announcements, refreshes
+tracking of its **current** containment and wallpaper readiness, and
+schedules the initial capture without needing a settings or screen change.
+Check outputs already announced as well as later announcements; schedule
+only on a current output match and once the current static wallpaper is
+ready. Unsupported or ambiguous content still produces no frame.
+
+On detach or replacement, stop the timer, cancel pending grabs, disconnect
+per-connection signals, and clear the view's private output state. Each
+queued capture completion must verify the same live grant epoch, output
+generation, and wallpaper revision before submitting; never submit an old
+grab on a new connection or fall back to D-Bus if the connection disappears.
+The same initial-publication path runs for a renewed grant. This handles
+late grants, not retry of publications ignored while locked.
+
 ## Revocation and renewal
 
 Track the grant by unique bus name, process FD and unit invocation.
@@ -146,6 +173,7 @@ ends still locked; no credentials and no unlock request.
 | Case | Required evidence |
 | --- | --- |
 | Session boot | Real targets launch both services, the live shell MainPID alone receives one CLOEXEC FD, and the ordinary Wayland connection cannot see the private global. Without the broker, the shell and greeter still start; black underlay. |
+| Boot with late grant | Hold back an otherwise valid FD reply until both desktop views exist and their distinct static test wallpapers are settled. Confirm no producer cache while the grant is held. Deliver the grant without changing wallpaper, resizing, or recreating views; verify both accepted caches, then drain pending presentations and verify the expected per-output wallpaper in the first newly rendered locked frames before greeter mapping. End locked. |
 | Restart unlocked | Crash the managed shell and verify automatic restart; separately request a service restart. Observe retirement and empty cache before a new grant, then a different synthetic wallpaper from the new invocation and no old pixels at lock. |
 | Replacement denied | An unmanaged `--replace` can change the shell bus owner but receives no grant; the old grant and cache are retired even with an old socket duplicate retained. A later managed start must use a fresh endpoint. |
 | Improper grant | Deny another same-user client, another process in the unit that is not MainPID, a mismatched compositor, and missing process-FD/manager support. Check no FD in unrelated child processes. |
