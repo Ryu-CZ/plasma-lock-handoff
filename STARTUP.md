@@ -161,6 +161,33 @@ stale or unrelated recipients. The ordinary Wayland socket and a
 well-known bus name are discoverable, not producer grants. A private
 reply preserves native shell supervision without either global capability.
 
+## Local prerequisite probe
+
+On CachyOS (Linux 7.3.5, Qt 6.12, systemd 262), the virtual KWin 6.8.3
+wrapper probe confirmed that Qt exposes the connected Wayland display via
+`QNativeInterface::QWaylandApplication`. `wl_display_get_fd()` and
+`SO_PEERPIDFD` identified the listener-owning wrapper, not the compositor
+child, and rejected a different process. A disposable D-Bus daemon reported
+`ProcessFD` for both services. Read-only introspection on the host user
+manager confirmed it exposes `GetUnitByPIDFD`. This does not verify the
+production bus implementation, the systemd unit/invocation mapping, or
+shell restart under a real user manager.
+
+From the repo, with the existing isolated KWin build:
+
+```sh
+root="$HOME/.cache/plasma-handoff-6.8.3"
+ninja -C "$root/kwin-build" kwin_wayland_wrapper
+c++ -std=c++20 -Wall -Wextra -Werror $(pkg-config --cflags Qt6Gui wayland-client) \
+    prototype/probe-wayland-peer.cpp -o "$root/probe-wayland-peer" \
+    $(pkg-config --libs Qt6Gui wayland-client)
+bash prototype/probe-wayland-peer.sh "$root/kwin-build/bin" "$root/probe-wayland-peer"
+```
+
+The script uses a temporary home and runtime directory, a virtual
+compositor and a private bus with no service activation. It does not
+start the shell, lock a session, or start systemd units.
+
 ## Implementation acceptance tests (not run for this design)
 
 Use a disposable Wayland VM with a real user manager and private session
