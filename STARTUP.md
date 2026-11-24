@@ -194,12 +194,29 @@ Extracting signed distro QEMU packages into the local build cache worked
 without installing host packages. QEMU 11.1.3 started with the relocated
 firmware and reported `enabled: true` and `present: true` from QMP
 `query-kvm`. The relocated GTK module is listed by `-display help`.
-[Fedora KDE Live](https://fedoraproject.org/kde/download/) is the first
-guest candidate. Its Fedora 45 release checksum signature was verified;
-verify the ISO against that checksum before boot. Guest Wayland and user
-unit behavior are not yet verified. Record guest versions; a different
-Plasma version can validate the manager/bus prerequisites, not the
-patched 6.8.3 integration.
+[Fedora KDE Live](https://fedoraproject.org/kde/download/) booted as a
+Wayland guest (Plasma and KWin 6.8.1, systemd 262, dbus-broker 37).
+The Fedora 45 release checksum signature and the ISO digest were checked.
+The probe resolved each unique bus owner's `ProcessFD` with
+`GetUnitByPIDFD`. The wrapper and compositor were different processes
+in the same KWin service invocation. The shell matched the MainPID of
+`plasma-plasmashell.service` before and after an explicit guest restart;
+its PID, unique bus owner and invocation ID all changed, the old owner
+no longer resolved, and the compositor identity stayed unchanged.
+This verifies the manager/bus prerequisites, not the patched 6.8.3
+integration or automatic restart on failure.
+
+To repeat with the cached verified ISO and QEMU prefix (`qemu/usr`):
+
+```sh
+bash prototype/probe-fedora-guest.sh "$HOME/.cache/plasma-handoff-6.8.3/vm"
+```
+
+The launcher rechecks the pinned ISO digest, uses a private serial
+console and read-only media, and disables networking and persistent
+guest storage. The restart script refuses to run without the disposable
+guest's DMI marker. A read-only run of the identity helper also confirmed
+the three expected mappings on CachyOS; no host restart was performed.
 
 Upstream already passes a private Wayland socket to the
 [screen greeter](https://github.com/KDE/kscreenlocker/blob/v6.8.3/ksldapp.cpp);
