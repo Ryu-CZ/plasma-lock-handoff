@@ -11,6 +11,15 @@ peer="$(dirname -- "$0")/peer"
 shell_service=plasma-plasmashell.service
 kwin_service=plasma-kwin_wayland.service
 
+anchor=$("$peer" --manager-anchor org.freedesktop.systemd1)
+printf 'User manager anchor: %s\n' "$anchor"
+if "$peer" --manager-anchor org.kde.plasmashell; then
+    echo 'Accepted the managed shell as the user manager' >&2
+    exit 1
+else
+    [[ $? == 3 ]]
+fi
+
 wrapper=$("$peer" org.kde.KWinWrapper)
 compositor=$("$peer" org.kde.KWin)
 before=$("$peer" org.kde.plasmashell)
@@ -46,4 +55,5 @@ if "$peer" "$old_owner"; then
 fi
 [[ $("$peer" org.kde.KWin) == "$compositor" ]]
 check_wayland_peer
+[[ $("$peer" --manager-anchor org.freedesktop.systemd1) == "$anchor" ]]
 echo 'Managed Plasma restart identity probe passed'

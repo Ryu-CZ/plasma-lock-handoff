@@ -313,6 +313,35 @@ and does not authenticate the compositor. The production path needs
 both auth and display lifetime handling before sending pixels. No
 producer socket or wallpaper pixels crossed D-Bus in this scenario.
 
+## Anchor the user manager in the system manager
+
+A user-bus name is not the trust anchor. For the supported stock
+systemd boot, connect to the root-controlled system bus at
+`/run/dbus/system_bus_socket`, ignoring user environment overrides.
+Pin the system manager's unique owner and require its bus credentials
+to identify root PID 1. Resolve the selected user-bus manager's
+`ProcessFD` through that system manager: require active
+`user@UID.service`, with the live PIDFD identifying its MainPID.
+Check each manager reply sender, including property replies. Treat the
+root filesystem, kernel and system bus as trusted, and fail closed if
+the path, bus policy, root manager, or credential APIs are unavailable.
+
+The isolated Fedora guest probe performs this lookup as the graphical
+live user, rejects the shell as a wrong candidate, and compares the
+manager anchor before and after shell restart. This is a point-in-time
+probe, not lifetime authorization. Production must pin both bus
+lifetimes, revalidate process and invocation snapshots, and retire on
+system- or user-manager loss; owner and service events are not atomic
+with grants. Manager property and unit changes must never turn a
+previously failed check into permission without a fresh evaluation.
+
+Keep D-Bus name/manager queries and PIDFD identity separate from the
+Wayland producer. Neither a second D-Bus connection with a different
+unique name nor a reconnecting Qt display inherits authorization. The
+next implementation step is an async identity resolver, then two
+consumers: KWin to select and retire a Shell connection, and Plasma
+to approve the connected compositor before it binds or sends pixels.
+
 ## Implementation acceptance tests
 
 The late-grant row passes with a test-only FD delivery channel in the
