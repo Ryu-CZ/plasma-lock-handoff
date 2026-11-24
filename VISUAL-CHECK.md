@@ -37,8 +37,14 @@ the launching terminal aborts. Do not type or submit credentials.
 
 ## Repeat with the local lock screen override
 
-The custom visual result is pending. To stage the local Plasma shell
-package in the disposable data directory, add this environment variable
+**Result: passed for the observed nested window.** With test setup
+`5bf9130`, the user recognized their custom lock screen, saw the desktop
+disappear without a black flash, and got the password prompt on the
+first click. The test used the stock Next wallpaper intentionally. The
+other custom-theme output and native display timing were not verified.
+
+To stage the local Plasma shell package in the disposable data directory,
+add this environment variable
 to the command above (use `set build_root "$HOME/.cache/plasma-handoff-6.8.3"`
 for the assignment in Fish):
 
