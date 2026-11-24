@@ -432,5 +432,13 @@ locked. Do not save private pixels or request unlock.
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
 | System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |
 | Pending resolution | A guest-only gate held a completed refresh before KWin applied it. When a real unmanaged `plasmashell --replace` changed the primary owner, KWin discarded the old result by epoch. The unmanaged shell filled neither cache. A subsequent managed shell filled both and its first locked frames matched. This tests an owner notification delivered before result application, not all orderings. |
-| Remaining races | Bus IDs are checked on the actual watch and application connections. Replacement-bus testing, abrupt user-bus loss, and reconnect remain unverified. The same-bus owner race remains: an owner can change after the last check and before KWin processes the signal. Stock D-Bus and Wayland expose no shared commit for these operations. |
+| Remaining races | Bus IDs are checked on the actual watch and application connections. Replacement-bus testing, abrupt user-bus loss, and reconnect remain unverified. Owner notifications and revocation are asynchronous; the same-bus owner can change after the last check. |
+
+For this personal prototype, keep the existing asynchronous revocation
+rather than change the login stack to make D-Bus name ownership and
+Wayland grant publication atomic. This does not relax the lock boundary:
+desktop windows and input stay excluded, and missing or retired wallpaper
+falls back to black without waiting to map the greeter. The next practical
+check is a disposable Plasma Wayland login through the display manager,
+not another run that starts the managed units by hand.
 | Restart while locked | The full guest sequence verifies retirement and no new cache in four seconds. A separate guest run held greeter dispatch, saw valid first locked samples on both outputs, then restarted the managed shell and read back a black underlay sample on each output after retirement. Both cases ended locked. The readback does not measure the greeter’s own pixels or production timing. |
