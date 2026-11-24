@@ -1,0 +1,93 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(< /sys/class/dmi/id/product_name) == plasma-handoff-arch-guest ]]
+systemd-sysusers
+systemd-tmpfiles --create --boot || :
+id probe &>/dev/null || useradd -m -s /bin/bash probe
+if [[ ! -c /dev/udmabuf && -r /sys/class/misc/udmabuf/dev ]]; then
+    IFS=: read -r major minor </sys/class/misc/udmabuf/dev
+    mknod /dev/udmabuf c "$major" "$minor"
+fi
+test -c /dev/udmabuf
+chgrp render /dev/udmabuf
+chmod 0660 /dev/udmabuf
+usermod -aG render,video probe
+uid=$(id -u probe)
+systemctl start dbus.socket systemd-user-sessions.service
+loginctl enable-linger probe
+if ! systemctl start "user@$uid.service"; then
+    journalctl --no-pager -n 30 -u "user@$uid.service" -u "user-runtime-dir@$uid.service"
+    exit 1
+fi
+user() { runuser -u probe -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"; }
+
+mkdir -p /home/probe/.config/systemd/user/{plasma-kwin_wayland,plasma-plasmashell}.service.d
+kwin=/home/probe/.config/systemd/user/plasma-kwin_wayland.service.d/probe.conf
+shell=/home/probe/.config/systemd/user/plasma-plasmashell.service.d/probe.conf
+printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wrapper --virtual --width 1280 --height 1024 --output-count 2' \
+    'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
+    'Environment=PATH=/opt/probe/bin:/usr/bin LD_LIBRARY_PATH=/opt/probe/lib KWIN_DRM_DEVICES=/dev/udmabuf LIBGL_ALWAYS_SOFTWARE=1' >"$kwin"
+printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --no-respawn' \
+    'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 QT_QPA_PLATFORM=wayland' \
+    'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
+    'TimeoutStopSec=5s' >"$shell"
+chown -R probe:probe /home/probe/.config
+user systemctl --user daemon-reload
+user systemctl --user start plasma-kwin_wayland.service
+if ! user systemctl --user start plasma-plasmashell.service; then
+    journalctl --no-pager -n 50 _SYSTEMD_USER_UNIT=plasma-plasmashell.service
+    exit 1
+fi
+user systemctl --user show -p ActiveState -p MainPID -p InvocationID plasma-kwin_wayland.service plasma-plasmashell.service
+display=$(user systemctl --user show-environment | grep '^WAYLAND_DISPLAY=')
+user env "$display" /opt/probe/resolver --resolve
+echo ARCH_MANAGED_DESKTOP_READY
+wait_cache() {
+    local pid=$1 logs
+    for ((i=0; i<80; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        if grep -Fq "Managed wallpaper cached: $pid \"Virtual-0\"" <<<"$logs" \
+            && grep -Fq "Managed wallpaper cached: $pid \"Virtual-1\"" <<<"$logs"; then
+            grep -F 'Managed wallpaper cached:' <<<"$logs" | tail -4
+            return
+        fi
+        sleep 0.2
+    done
+    tail -30 <<<"$logs"
+    journalctl --no-pager -n 30 _SYSTEMD_USER_UNIT=plasma-plasmashell.service
+    return 1
+}
+old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
+wait_cache "$old"
+user systemctl --user restart plasma-plasmashell.service
+new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
+[[ $old != "$new" && $new != 0 ]]
+wait_cache "$new"
+journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service > /tmp/probe-kwin-restart.log
+awk -v old="$old" -v new="$new" '
+    $0 == "Managed wallpaper producer retired: " old { retired = 1; print }
+    index($0, "Managed wallpaper cached: " new " ") && retired { renewed = 1 }
+    END { exit !renewed }
+' /tmp/probe-kwin-restart.log
+user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
+for ((i=0; i<50; ++i)); do
+    if [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]; then
+        echo ARCH_MANAGED_LOCKED
+        break
+    fi
+    sleep 0.2
+done
+[[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+user systemctl --user restart plasma-plasmashell.service
+locked=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
+[[ $locked != "$new" && $locked != 0 ]]
+user env "$display" /opt/probe/resolver --resolve
+sleep 4
+logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+grep -Fx "Managed wallpaper producer retired: $new" <<<"$logs"
+if grep -Fq "Managed wallpaper cached: $locked " <<<"$logs"; then
+    echo 'Cache accepted from restarted shell while locked' >&2
+    exit 1
+fi
+[[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+echo ARCH_MANAGED_RESTARTED_STILL_LOCKED

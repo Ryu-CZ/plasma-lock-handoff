@@ -1,0 +1,23 @@
+diff --git a/src/lockwallpaperproducer.cpp b/src/lockwallpaperproducer.cpp
+index 0babc07..3b984ab 100644
+--- a/src/lockwallpaperproducer.cpp
++++ b/src/lockwallpaperproducer.cpp
+@@ -66,6 +66,9 @@ void LockWallpaperProducer::retire()
+     if (!m_owner) {
+         return;
+     }
++    if (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_TRACE") == 1) {
++        qInfo("Managed wallpaper producer retired: %d", m_owner->processId());
++    }
+     m_owner = nullptr;
+     m_resource = nullptr;
+     if (m_scene) {
+@@ -208,5 +211,8 @@ void LockWallpaperProducer::kwin_lock_wallpaper_v1_submit(Resource *resource, ui
+         }
+     }
+     m_scene->setLockWallpaper(state->output, image);
++    if (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_TRACE") == 1) {
++        qInfo().nospace() << "Managed wallpaper cached: " << m_owner->processId() << " " << state->output->name();
++    }
+ }
+ }

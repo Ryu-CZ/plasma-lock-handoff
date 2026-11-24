@@ -40,8 +40,10 @@ are tested against the live compositor.
    outputs with legacy D-Bus pixel transfer disabled, including mixed
    100%/150% scaling. The user's custom lock screen passed the nested
    visual check on the observed output. The [startup design](STARTUP.md)
-   specifies managed shell grant/renewal; implementation and isolated
-   service lifecycle tests are next. GPU sharing and unlock remain separate.
+   covers opt-in managed grant/renewal on the existing Wayland connection.
+   A disposable matched-runtime guest verified cache renewal after a
+   managed shell restart and retirement while locked. Native timing,
+   physical outputs, GPU sharing and unlock remain separate.
 
 ## Vision check
 

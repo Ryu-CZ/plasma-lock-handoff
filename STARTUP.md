@@ -367,6 +367,38 @@ with libsystemd. The standalone guest monitor test does not prove
 managed grant success, compositor reconnect, or cache revocation
 in a patched systemd-managed session.
 
+## Matched-runtime managed guest
+
+A network-disabled CachyOS KVM guest booted from separately extracted,
+signature-verified packages (Plasma and KWin 6.8.3, Qt 6.12.0,
+systemd 262.2, dbus-broker 37). Both patched binaries ran in the actual
+named user units with virtual outputs and software rendering. No host
+desktop or configuration was used.
+
+The first shell populated `Virtual-0` and `Virtual-1`. KWin retired its
+producer before the replacement cached either output. A second restart
+while locked retired that producer too; the new verified shell did not
+populate a cache during the four-second locked observation. The session
+ended locked. The guest proof uses output/PID journal markers, not pixel
+or timing measurements. The headless integration suite provides the
+first-frame, stale-resource, keyboard and stacking evidence separately.
+
+For a matching CachyOS package snapshot and the cached QEMU/keyring
+setup, apply `kwin-6.8.3-managed-wallpaper-guest-trace.patch` last and
+rebuild KWin. Stage the image QML and locker prefix as in DEVELOPMENT.md.
+Then run:
+
+```sh
+build="$HOME/.cache/plasma-handoff-6.8.3"
+bash prototype/probe-stage-managed-guest.sh "$build/vm" "$build"
+bash prototype/probe-managed-guest-run.sh "$build/vm"
+```
+
+The guest boots with a private serial console, a read-only payload disk
+and a disposable overlay on the system image. The runner shuts down
+QEMU, not the host or the live session. The exact staging helper reflects
+the tested package set but has not been run end-to-end as a single command.
+
 ## Implementation acceptance tests
 
 The late-grant row passes with a test-only FD delivery channel in the

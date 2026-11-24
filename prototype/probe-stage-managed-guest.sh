@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ $# != 2 ]]; then
+    echo "Usage: $0 <private VM cache with QEMU and cached trust keyring> <isolated 6.8.3 build root>" >&2
+    exit 2
+fi
+source_dir=$(cd "$(dirname -- "$0")" && pwd)
+build=$(realpath "$2")
+cd "$1"
+test -d gnupg
+mkdir -p arch-db
+ln -sfn /var/lib/pacman/sync arch-db/sync
+pacman --dbpath "$PWD/arch-db" -Sp --print-format '%n %v %s %l' \
+    base linux-cachyos plasma-workspace plasma-desktop kwin mesa dbus-broker breeze konsole >arch-packages.list
+grep -q '^linux-cachyos 7.3.5-2 ' arch-packages.list
+mkdir -p arch-download
+root=$(mktemp -d "$PWD/arch-root.XXXXXX")
+echo "Root staging: $root"
+while read -r name version size url; do
+    case "$url" in
+        file://*) pkg=${url#file://};;
+        https://*)
+            pkg="$PWD/arch-download/${url##*/}"
+            if [[ ! -f "$pkg" || ! -f "$pkg.sig" ]]; then
+                curl -fsSL --retry 2 --max-time 60 "$url" -o "$pkg"
+                curl -fsSL --retry 2 --max-time 30 "$url.sig" -o "$pkg.sig"
+            fi;;
+        *) echo "Unsupported package URL for $name" >&2; exit 1;;
+    esac
+    gpg --homedir "$PWD/gnupg" --batch --no-auto-key-retrieve --status-fd 1 \
+        --verify "$pkg.sig" "$pkg" 2>arch-gpg.log | grep -E '^\[GNUPG:\] TRUST_(FULLY|ULTIMATE)' >/dev/null || {
+        printf 'Package signature verification failed: %s %s\n' "$name" "$version" >&2
+        tail -8 arch-gpg.log >&2
+        exit 1
+    }
+    printf '%s\n' "$pkg"
+done <arch-packages.list >arch-verified.list
+fakeroot bash -ec '
+    while IFS= read -r pkg; do
+        bsdtar -xpf "$pkg" -C "$1" --exclude .PKGINFO --exclude .BUILDINFO --exclude .MTREE --exclude .INSTALL
+    done <arch-verified.list
+    mkdir -p "$1"/{dev,proc,sys,run,tmp,home,root}
+    chmod 1777 "$1/tmp"
+    chmod 0700 "$1/root"
+    truncate -s 10G arch-system.img
+    mkfs.ext4 -q -F -d "$1" arch-system.img
+' bash "$root"
+cp "$root/usr/lib/modules/7.3.5-2-cachyos/vmlinuz" arch-vmlinuz
+mkdir -p arch-probe/{bin,lib,share}
+cp -L "$build/kwin-build/bin/"{kwin_wayland,kwin_wayland_wrapper} "$build/plasma-workspace-build/bin/plasmashell" arch-probe/bin/
+cp -L "$build/kwin-build/bin/libkwin.so.6" "$build/plasma-workspace-build/bin/libkworkspace6.so.6" \
+    "$build/locker-prefix/lib/libKScreenLocker.so.6" arch-probe/lib/
+cp -r "$build/locker-prefix/lib/libexec" arch-probe/lib/
+cp -r "$build/wallpaper-data/plasma" arch-probe/share/
+c++ -std=c++20 -Wall -Wextra -Werror "$source_dir/managed-identity.cpp" "$source_dir/probe-managed-identity.cpp" \
+    -o arch-probe/resolver $(pkg-config --cflags --libs libsystemd wayland-client)
+cp "$source_dir/probe-managed-guest-session.sh" arch-probe/arch-guest-setup.sh
+truncate -s 768M arch-probe.img
+mkfs.ext4 -q -F -d arch-probe arch-probe.img
+echo ARCH_IMAGE_READY
