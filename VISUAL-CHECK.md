@@ -1,6 +1,14 @@
 # Windowed lock handoff check
 
-**Result: pending.** Run only when someone is at the host Wayland display
+**Result: passed (windowed Breeze review).** With build `f01bffe` on a
+Plasma Wayland host and the Breeze/Next image, the user saw the nested
+desktop UI disappear and the wallpaper stay visible with no black flash
+in either window. The first click revealed an empty password field; no
+credentials were entered. The terminal reported seven preflight passes,
+both `WL-0` and `WL-1` wallpaper caches, and `Nested locker is active`.
+This run used the legacy test-only publisher, not the private transport.
+
+Run only when someone is at the host Wayland display
 and ready to watch. This opens two nested output windows; it does not
 replace or lock the host compositor, install packages, or record anything.
 It checks the visible windowed path, not native DRM scanout or monitor timing.

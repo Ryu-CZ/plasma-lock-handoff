@@ -143,7 +143,9 @@ authentication. This passed with Next; it does not capture or judge the
 nested frames or verify prompt responsiveness.
 
 For the on-display checklist and safe invocation, see
-[VISUAL-CHECK.md](VISUAL-CHECK.md). The human result remains pending.
+[VISUAL-CHECK.md](VISUAL-CHECK.md). The user saw no black flash in either
+nested window and the empty prompt appeared on the first click. This was
+an isolated Breeze run, not a test of the user's usual lock theme.
 
 ### Full-frame virtual capture
 
