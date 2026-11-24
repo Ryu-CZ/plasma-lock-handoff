@@ -351,7 +351,11 @@ alternate bus. A snapshot cannot replace ongoing watches.
 
 The Qt monitor prototype watches bus names, relevant unit properties
 and retained process FDs, drops asynchronous results from retired
-epochs, and expires a snapshot if it cannot refresh it. The disposable
+epochs, and expires a snapshot if it cannot refresh it. Before accepting
+a snapshot, the worker also checks `GetId` on the two Qt watch connections
+and on the application's session connection. A missing or mismatched ID
+rejects the snapshot; a unique name cannot carry authority across buses.
+The disposable
 Fedora test observed old shell → no identity → new shell during a
 guest-only restart. The live image's shell sometimes stalls on SIGTERM,
 so that test uses a guest-only runtime drop-in limiting the stop phase
@@ -391,7 +395,9 @@ active snapshot, both first newly rendered frames matched their caches
 before greeter mapping. Neither had desktop keyboard focus and the
 greeter mapped above. Readback was in memory, with no image saved; this
 does not measure native timing or inject keys. The same watcher change
-is included in the Plasma patch, but this guest rerun rebuilt only KWin.
+is included in the Plasma patch. A later guest run rebuilt both KWin and
+Plasma with the bus-ID checks and passed managed renewal, wrong-owner
+denial, first-frame and input checks, and retirement while still locked.
 
 For a matching CachyOS package snapshot and the cached QEMU/keyring
 setup, apply `kwin-6.8.3-managed-wallpaper-guest-trace.patch` last and
@@ -426,5 +432,5 @@ locked. Do not save private pixels or request unlock.
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
 | System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |
 | Pending resolution | A guest-only gate held a completed refresh before KWin applied it. When a real unmanaged `plasmashell --replace` changed the primary owner, KWin discarded the old result by epoch. The unmanaged shell filled neither cache. A subsequent managed shell filled both and its first locked frames matched. This tests an owner notification delivered before result application, not all orderings. |
-| Remaining races | Abrupt user-bus loss and reconnect remain unverified. |
+| Remaining races | Bus IDs are checked on the actual watch and application connections. Replacement-bus testing, abrupt user-bus loss, and reconnect remain unverified. The same-bus owner race remains: an owner can change after the last check and before KWin processes the signal. Stock D-Bus and Wayland expose no shared commit for these operations. |
 | Restart while locked | The full guest sequence verifies retirement and no new cache in four seconds. A separate guest run held greeter dispatch, saw valid first locked samples on both outputs, then restarted the managed shell and read back a black underlay sample on each output after retirement. Both cases ended locked. The readback does not measure the greeter’s own pixels or production timing. |

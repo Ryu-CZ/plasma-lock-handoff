@@ -18,6 +18,17 @@ constexpr auto manager = "org.freedesktop.systemd1";
 constexpr auto userConnection = "wallpaper-identity-user";
 constexpr auto systemConnection = "wallpaper-identity-system";
 using namespace Qt::StringLiterals;
+
+QString busId(const QDBusConnection &bus)
+{
+    const auto driver = u"org.freedesktop.DBus"_s;
+    const auto call = QDBusMessage::createMethodCall(driver, u"/org/freedesktop/DBus"_s, driver, u"GetId"_s);
+    const auto reply = bus.call(call, QDBus::Block, 150);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != u"s"_s) {
+        return {};
+    }
+    return reply.arguments().constFirst().toString();
+}
 }
 
 Monitor::Monitor(QObject *parent)
@@ -94,7 +105,19 @@ void Monitor::request()
     m_pending = true;
     m_requestEpoch = m_epoch;
     m_requestedAt = std::chrono::steady_clock::now();
-    m_worker.setFuture(QtConcurrent::run([address = m_address.toStdString()] { return resolve(address); }));
+    m_worker.setFuture(QtConcurrent::run([address = m_address.toStdString(), user = m_user, system = m_system, session = QDBusConnection::sessionBus()]() -> std::optional<Snapshot> {
+        auto snapshot = resolve(address);
+        if (!snapshot || snapshot->userBusId.empty() || snapshot->systemBusId.empty()) {
+            return std::nullopt;
+        }
+        // A unique name or subscription only means something on one bus instance.
+        if (busId(user).toStdString() != snapshot->userBusId
+            || busId(session).toStdString() != snapshot->userBusId
+            || busId(system).toStdString() != snapshot->systemBusId) {
+            return std::nullopt;
+        }
+        return snapshot;
+    }));
 }
 
 void Monitor::clear()
