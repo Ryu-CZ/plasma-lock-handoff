@@ -31,6 +31,66 @@ index 0babc07..c1aff0b 100644
 +    }
  }
  }
+diff --git a/src/managed-identity-monitor.cpp b/src/managed-identity-monitor.cpp
+index d85193e..2ac5354 100644
+--- a/src/managed-identity-monitor.cpp
++++ b/src/managed-identity-monitor.cpp
+@@ -54,6 +54,13 @@ void Monitor::start()
+     m_started = true;
+     m_user = QDBusConnection::connectToBus(m_address, QString::fromLatin1(userConnection));
+     m_system = QDBusConnection::connectToBus(QString::fromLatin1(systemBus), QString::fromLatin1(systemConnection));
++    // Guest-only gate: hold one finished refresh until the shell owner changes.
++    auto held = std::make_shared<std::function<void()>>();
++    const auto release = [held] {
++        if (auto apply = std::exchange(*held, {})) {
++            apply();
++        }
++    };
+     for (auto *bus : {&m_user, &m_system}) {
+         auto names = QStringList{QString::fromLatin1(manager)};
+         if (bus == &m_user) {
+@@ -63,12 +70,21 @@ void Monitor::start()
+         watch->setConnection(*bus);
+         watch->setWatchMode(QDBusServiceWatcher::WatchForOwnerChange);
+         watch->setWatchedServices(names);
+-        connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this, &Monitor::invalidate);
++        connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this, [this, held, release](const QString &name) {
++            invalidate();
++            if (name == u"org.kde.plasmashell"_s && *held) {
++                qInfo("Guest shell owner changed with lookup pending");
++                release();
++            }
++        });
+     }
+-    connect(&m_worker, &QFutureWatcherBase::finished, this, [this] {
++    const auto applyResult = [this] {
+         const auto result = m_worker.result();
+         m_pending = false;
+         if (m_epoch != m_requestEpoch) {
++            if (result && qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_LOOKUP_RACE") == 1) {
++                qInfo("Guest stale lookup discarded: %u", result->shell.process.pid);
++            }
+             return;
+         }
+         if (!result || std::chrono::steady_clock::now() - m_requestedAt > std::chrono::milliseconds(1700)
+@@ -77,6 +93,17 @@ void Monitor::start()
+             return;
+         }
+         accept(*result);
++    };
++    connect(&m_worker, &QFutureWatcherBase::finished, this, [this, held, release, applyResult, injected = false]() mutable {
++        if (!injected && m_active && m_epoch == m_requestEpoch && m_worker.result()
++            && qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_LOOKUP_RACE") == 1) {
++            injected = true;
++            *held = applyResult;
++            qInfo("Guest holding resolved lookup: %u", m_worker.result()->shell.process.pid);
++            QTimer::singleShot(8000, this, release);
++            return;
++        }
++        applyResult();
+     });
+     m_retry.start();
+     request();
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
 index 3264377..6a00042 100644
 --- a/src/wayland_server.cpp

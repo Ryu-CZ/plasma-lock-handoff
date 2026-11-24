@@ -61,6 +61,11 @@ if [[ ${PROBE_SYSTEM_BUS_LOSS:-0} == 1 ]]; then
 else
     rm -f arch-probe/test-system-bus-loss
 fi
+if [[ ${PROBE_LOOKUP_RACE:-0} == 1 ]]; then
+    touch arch-probe/test-lookup-race
+else
+    rm -f arch-probe/test-lookup-race
+fi
 truncate -s 768M arch-probe.img
 mkfs.ext4 -q -F -d arch-probe arch-probe.img
 echo ARCH_IMAGE_READY

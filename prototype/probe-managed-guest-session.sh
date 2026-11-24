@@ -32,6 +32,9 @@ shell=/home/probe/.config/systemd/user/plasma-plasmashell.service.d/probe.conf
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wrapper --virtual --width 1280 --height 1024 --output-count 2' \
     'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
     'Environment=PATH=/opt/probe/bin:/usr/bin LD_LIBRARY_PATH=/opt/probe/lib KWIN_DRM_DEVICES=/dev/udmabuf LIBGL_ALWAYS_SOFTWARE=1' >"$kwin"
+if [[ -f /opt/probe/test-lookup-race ]]; then
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_LOOKUP_RACE=1' >>"$kwin"
+fi
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --no-respawn' \
     'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 QT_QPA_PLATFORM=wayland' \
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
@@ -100,16 +103,26 @@ if [[ -f /opt/probe/test-system-bus-loss ]]; then
     echo ARCH_SYSTEM_BUS_LOSS_LOCKED_BLACK
     exit 0
 fi
-user systemctl --user restart plasma-plasmashell.service
-new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
-[[ $old != "$new" && $new != 0 ]]
-wait_cache "$new"
-journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service > /tmp/probe-kwin-restart.log
-awk -v old="$old" -v new="$new" '
-    $0 == "Managed wallpaper producer retired: " old { retired = 1; print }
-    index($0, "Managed wallpaper cached: " new " ") && retired { renewed = 1 }
-    END { exit !renewed }
-' /tmp/probe-kwin-restart.log
+if [[ -f /opt/probe/test-lookup-race ]]; then
+    new=$old
+    for ((i=0; i<30; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq "Guest holding resolved lookup: $old" <<<"$logs" && break
+        sleep 0.2
+    done
+    grep -Fx "Guest holding resolved lookup: $old" <<<"$logs"
+else
+    user systemctl --user restart plasma-plasmashell.service
+    new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
+    [[ $old != "$new" && $new != 0 ]]
+    wait_cache "$new"
+    journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service > /tmp/probe-kwin-restart.log
+    awk -v old="$old" -v new="$new" '
+        $0 == "Managed wallpaper producer retired: " old { retired = 1; print }
+        index($0, "Managed wallpaper cached: " new " ") && retired { renewed = 1 }
+        END { exit !renewed }
+    ' /tmp/probe-kwin-restart.log
+fi
 # Exercise a real KDE name replacement from a different user unit.
 user systemd-run --user --unit=wallpaper-unmanaged-replacement \
     --setenv="$display" --setenv=LD_LIBRARY_PATH=/opt/probe/lib \
@@ -137,6 +150,15 @@ if grep -Fq "Managed wallpaper cached: $foreign " <<<"$logs"; then
     exit 1
 fi
 echo ARCH_UNMANAGED_OWNER_DENIED
+if [[ -f /opt/probe/test-lookup-race ]]; then
+    awk -v old="$old" '
+        $0 == "Guest holding resolved lookup: " old { held = 1 }
+        held && $0 == "Guest shell owner changed with lookup pending" { changed = 1; print }
+        changed && $0 == "Guest stale lookup discarded: " old { discarded = 1; print }
+        discarded && index($0, "Managed wallpaper cached: " old " ") { late = 1 }
+        END { exit (!discarded || late) }
+    ' <<<"$logs"
+fi
 user systemctl --user stop wallpaper-unmanaged-replacement.service
 user systemctl --user restart plasma-plasmashell.service
 new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
@@ -163,6 +185,10 @@ grep -E 'Guest first locked presentation|Guest greeter above layer|Guest sample 
 grep -Fx 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs"
 grep -Fx 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs"
 grep -Fx 'Guest greeter above layer: 1' <<<"$logs"
+if [[ -f /opt/probe/test-lookup-race ]]; then
+    echo ARCH_PENDING_LOOKUP_DISCARDED_SUCCESSOR_LOCKED
+    exit 0
+fi
 user systemctl --user restart plasma-plasmashell.service
 locked=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 [[ $locked != "$new" && $locked != 0 ]]
