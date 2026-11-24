@@ -1,8 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 [[ $(< /sys/class/dmi/id/product_name) == plasma-handoff-arch-guest ]]
-systemd-sysusers
-systemd-tmpfiles --create --boot || :
+# The serial debug shell can appear before boot tmpfiles and PAM admission.
+for ((i=0; i<100; ++i)); do
+    systemctl is-active --quiet multi-user.target && [[ ! -e /run/nologin ]] && break
+    sleep 0.1
+done
+systemctl is-active --quiet multi-user.target
+[[ ! -e /run/nologin ]]
 id probe &>/dev/null || useradd -m -s /bin/bash probe
 if [[ ! -c /dev/udmabuf && -r /sys/class/misc/udmabuf/dev ]]; then
     IFS=: read -r major minor </sys/class/misc/udmabuf/dev
@@ -30,7 +35,7 @@ printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wr
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --no-respawn' \
     'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 QT_QPA_PLATFORM=wayland' \
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
-    'TimeoutStopSec=5s' >"$shell"
+    'TimeoutStopSec=5s' 'Restart=no' >"$shell"
 chown -R probe:probe /home/probe/.config
 user systemctl --user daemon-reload
 user systemctl --user start plasma-kwin_wayland.service
@@ -69,6 +74,39 @@ awk -v old="$old" -v new="$new" '
     index($0, "Managed wallpaper cached: " new " ") && retired { renewed = 1 }
     END { exit !renewed }
 ' /tmp/probe-kwin-restart.log
+# Exercise a real KDE name replacement from a different user unit.
+user systemd-run --user --unit=wallpaper-unmanaged-replacement \
+    --setenv="$display" --setenv=LD_LIBRARY_PATH=/opt/probe/lib \
+    --setenv=XDG_DATA_DIRS=/opt/probe/share:/usr/share --setenv=QT_QPA_PLATFORM=wayland \
+    --setenv=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 \
+    --property=TimeoutStopSec=5s /opt/probe/bin/plasmashell --replace --no-respawn
+foreign=$(user systemctl --user show -p MainPID --value wallpaper-unmanaged-replacement.service)
+[[ $foreign != "$new" && $foreign != 0 ]]
+owner_pid() {
+    user busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.plasmashell
+}
+for ((i=0; i<60; ++i)); do
+    [[ $(owner_pid 2>/dev/null) != "u $foreign" ]] || break
+    sleep 0.2
+done
+[[ $(owner_pid) == "u $foreign" ]]
+sleep 4
+[[ $(owner_pid) == "u $foreign" ]]
+user env "$display" /opt/probe/resolver --expect-denied
+logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+grep -Fx "Managed wallpaper producer retired: $new" <<<"$logs"
+if grep -Fq "Managed wallpaper cached: $foreign " <<<"$logs"; then
+    echo 'Cache accepted from unmanaged primary bus owner' >&2
+    exit 1
+fi
+echo ARCH_UNMANAGED_OWNER_DENIED
+user systemctl --user stop wallpaper-unmanaged-replacement.service
+user systemctl --user restart plasma-plasmashell.service
+new=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
+[[ $new != "$foreign" && $new != 0 ]]
+wait_cache "$new"
+
 user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
 for ((i=0; i<50; ++i)); do
     if [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]; then

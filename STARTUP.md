@@ -379,7 +379,12 @@ The first shell populated `Virtual-0` and `Virtual-1`. KWin retired its
 producer before the replacement cached either output. A second restart
 while locked retired that producer too; the new verified shell did not
 populate a cache during the four-second locked observation. The session
-ended locked. The guest proof uses output/PID journal markers, not pixel
+ended locked. A separate guest run also gave the shell bus name to a
+same-user `plasmashell --replace` in a transient unit. Its PID held the
+name throughout the observation, the resolver rejected it, KWin
+retired the managed producer and accepted no cache from the replacement.
+The expected managed unit then reclaimed the name and cached both outputs.
+The guest proof uses output/PID journal markers, not pixel
 or timing measurements. The headless integration suite provides the
 first-frame, stale-resource, keyboard and stacking evidence separately.
 
@@ -399,34 +404,17 @@ and a disposable overlay on the system image. The runner shuts down
 QEMU, not the host or the live session. The exact staging helper reflects
 the tested package set but has not been run end-to-end as a single command.
 
-## Implementation acceptance tests
+## Current acceptance matrix
 
-The late-grant row passes with a test-only FD delivery channel in the
-isolated 6.8.3 build (solid color and image, both ending locked).
-The controller exists before the views, notifies them of connection changes
-and tags output records with the local grant epoch. The test does not
-exercise the proposed D-Bus authorization, manager watchers or renewal.
-The remaining implementation acceptance tests have not run.
+Use disposable guests and isolated builds. Each new lock case ends
+locked. Do not save private pixels or request unlock.
 
-Use a disposable Wayland VM with a real user manager and private session
-bus for the unit tests below. Instrument grant epochs, credential and
-unit decisions, and cache state without dumping private pixels or FD
-payloads. Use synthetic colors and the existing first-presentation
-drain in virtual regressions. Each lock case starts independently and
-ends still locked; no credentials and no unlock request.
-
-| Case | Required evidence |
+| Case | Evidence and remaining work |
 | --- | --- |
-| Session boot | Real targets launch both services, the live shell MainPID alone receives one CLOEXEC FD, and the ordinary Wayland connection cannot see the private global. Without the broker, the shell and greeter still start; black underlay. |
-| Boot with late grant | Hold back an otherwise valid FD reply until both desktop views exist and their distinct static test wallpapers are settled. Confirm no producer cache while the grant is held. Deliver the grant without changing wallpaper, resizing, or recreating views; verify both accepted caches, then drain pending presentations and verify the expected per-output wallpaper in the first newly rendered locked frames before greeter mapping. End locked. |
-| Restart unlocked | Crash the managed shell and verify automatic restart; separately request a service restart. Observe retirement and empty cache before a new grant, then a different synthetic wallpaper from the new invocation and no old pixels at lock. |
-| Replacement denied | An unmanaged `--replace` can change the shell bus owner but receives no grant; the old grant and cache are retired even with an old socket duplicate retained. A later managed start must use a fresh endpoint. |
-| Improper grant | Deny another same-user client, another process in the unit that is not MainPID, a mismatched compositor, and missing process-FD/manager support. Check no FD in unrelated child processes. |
-| Races and failures | Delay credential replies across owner changes and force abrupt bus loss, FD reply/bind timeout, duplicate requests and service start-limit failure. Verify no stale grant survives, a late disconnect cannot clear a valid successor, and the lock still works with black fallback. |
-| Restart while locked | Start with a valid cache, lock, and restart the producer as separate cases before and after greeter mapping. Verify cache loss and no replacement underlay, prompt remains available, and desktop windows/input stay filtered. Finish locked. |
-
-Before deployment, verify the actual manager/bus API behavior on the
-target distro, the service PID/ownership transitions and their ordering
-under replacement, and reliable compositor association on the supported
-boot path. These are implementation gates, not claims demonstrated by
-the inherited-FD fixture or the nested visual review.
+| Managed startup | Patched `plasma-kwin_wayland.service` and `plasma-plasmashell.service` filled both caches in the matched-runtime guest. The runner starts the named units explicitly; display-manager boot is not covered. |
+| Late grant and stale resources | The isolated real-shell `desktop-grant` fixture verifies late announcement, rebind and rejection of stale requests on normal Wayland connections. Delaying production authorization has not been tested. |
+| First locked presentation and input | Fixtures check both outputs, valid wallpaper and black fallback, keyboard isolation and greeter stacking. The valid managed guest reports cache state only; it does not yet check first-frame pixels or input. |
+| Explicit restart unlocked | The matched-runtime guest verifies old producer retirement before the replacement fills both caches. Automatic restart on crash is not covered. |
+| Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
+| Races and bus loss | Pending resolution across owner changes, bus loss, and reconnect require tests of stale authorization and bounded retirement. |
+| Restart while locked | The matched-runtime guest verifies old producer retirement and no new cache in four seconds, and ends locked. No locked-frame pixels, keyboard or prompt checks ran in that guest case. |
