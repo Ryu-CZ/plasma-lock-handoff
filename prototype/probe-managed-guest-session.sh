@@ -19,8 +19,10 @@ chmod 0660 /dev/udmabuf
 usermod -aG render,video probe
 uid=$(id -u probe)
 systemctl start dbus.socket systemd-user-sessions.service
-loginctl enable-linger probe
-if ! systemctl start "user@$uid.service"; then
+if [[ ! -f /opt/probe/test-display-manager ]]; then
+    loginctl enable-linger probe
+fi
+if [[ ! -f /opt/probe/test-display-manager ]] && ! systemctl start "user@$uid.service"; then
     journalctl --no-pager -n 30 -u "user@$uid.service" -u "user-runtime-dir@$uid.service"
     exit 1
 fi
@@ -43,11 +45,57 @@ printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --n
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
     'TimeoutStopSec=5s' 'Restart=no' >"$shell"
 chown -R probe:probe /home/probe/.config
-user systemctl --user daemon-reload
-user systemctl --user start plasma-kwin_wayland.service
-if ! user systemctl --user start plasma-plasmashell.service; then
-    journalctl --no-pager -n 50 _SYSTEMD_USER_UNIT=plasma-plasmashell.service
-    exit 1
+if [[ -f /opt/probe/test-display-manager ]]; then
+    # A prebuilt base guest can also be reused with a signed package payload.
+    if [[ ! -x /usr/bin/plasmalogin ]]; then
+        for pkg in /opt/probe/display-manager/*.pkg.tar.zst; do
+            bsdtar -xpf "$pkg" -C / --exclude .PKGINFO --exclude .BUILDINFO --exclude .MTREE --exclude .INSTALL
+        done
+    fi
+    systemd-sysusers plasmalogin.conf
+    systemd-tmpfiles --create plasmalogin.conf
+    systemctl daemon-reload
+    printf '%s\n' '[Autologin]' 'User=probe' 'Session=plasma.desktop' 'Relogin=false' >/etc/plasmalogin.conf
+    # QEMU stdvga needs a seat-tagged DRM device before the login manager starts.
+    # Raw package extraction does not run the kernel's depmod hook.
+    depmod -a
+    modprobe bochs
+    udevadm settle --timeout=5
+    loginctl list-seats --no-pager
+    loginctl show-seat seat0 -p CanGraphical
+    systemctl start plasmalogin.service
+    session=
+    for ((i=0; i<100; ++i)); do
+        session=$(loginctl show-user probe -p Display --value 2>/dev/null || :)
+        if [[ -n $session ]] && user systemctl --user is-active --quiet plasma-workspace-wayland.target \
+            && user systemctl --user is-active --quiet plasma-kwin_wayland.service \
+            && user systemctl --user is-active --quiet plasma-plasmashell.service; then
+            break
+        fi
+        sleep 0.2
+    done
+    journalctl --no-pager -n 40 -u plasmalogin.service
+    [[ -n $session ]]
+    loginctl show-session "$session" -p Name -p Type -p Class -p Service -p State
+    [[ $(loginctl show-session "$session" -p Type --value) == wayland ]]
+    [[ $(loginctl show-session "$session" -p Service --value) == plasmalogin-autologin ]]
+    for unit in plasma-workspace-wayland.target plasma-kwin_wayland.service plasma-plasmashell.service; do
+        user systemctl --user is-active "$unit"
+    done
+    for spec in 'plasma-kwin_wayland.service kwin_wayland_wrapper' 'plasma-plasmashell.service plasmashell'; do
+        read -r unit exe <<<"$spec"
+        pid=$(user systemctl --user show -p MainPID --value "$unit")
+        [[ $(readlink "/proc/$pid/exe") == "/opt/probe/bin/$exe" ]]
+        printf 'Guest patched unit: %s PID=%s exe=%s\n' "$unit" "$pid" "$exe"
+    done
+    echo ARCH_DISPLAY_MANAGER_WAYLAND_READY
+else
+    user systemctl --user daemon-reload
+    user systemctl --user start plasma-kwin_wayland.service
+    if ! user systemctl --user start plasma-plasmashell.service; then
+        journalctl --no-pager -n 50 _SYSTEMD_USER_UNIT=plasma-plasmashell.service
+        exit 1
+    fi
 fi
 user systemctl --user show -p ActiveState -p MainPID -p InvocationID plasma-kwin_wayland.service plasma-plasmashell.service
 display=$(user systemctl --user show-environment | grep '^WAYLAND_DISPLAY=')
@@ -70,6 +118,10 @@ wait_cache() {
 }
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 wait_cache "$old"
+if [[ -f /opt/probe/test-display-manager ]]; then
+    echo ARCH_DISPLAY_MANAGER_CACHES_READY
+    exit 0
+fi
 if [[ -f /opt/probe/test-locked-revocation ]]; then
     user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
     for ((i=0; i<30; ++i)); do

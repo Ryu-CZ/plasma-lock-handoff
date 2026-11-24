@@ -11,8 +11,11 @@ cd "$1"
 test -d gnupg
 mkdir -p arch-db
 ln -sfn /var/lib/pacman/sync arch-db/sync
-pacman --dbpath "$PWD/arch-db" -Sp --print-format '%n %v %s %l' \
-    base linux-cachyos plasma-workspace plasma-desktop kwin mesa dbus-broker breeze konsole >arch-packages.list
+packages=(base linux-cachyos plasma-workspace plasma-desktop kwin mesa dbus-broker breeze konsole)
+if [[ ${PROBE_DISPLAY_MANAGER:-0} == 1 ]]; then
+    packages+=(plasma-login-manager layer-shell-qt)
+fi
+pacman --dbpath "$PWD/arch-db" -Sp --print-format '%n %v %s %l' "${packages[@]}" >arch-packages.list
 grep -q '^linux-cachyos 7.3.5-2 ' arch-packages.list
 mkdir -p arch-download
 root=$(mktemp -d "$PWD/arch-root.XXXXXX")
@@ -70,6 +73,11 @@ if [[ ${PROBE_LOCKED_REVOCATION:-0} == 1 ]]; then
     touch arch-probe/test-locked-revocation
 else
     rm -f arch-probe/test-locked-revocation
+fi
+if [[ ${PROBE_DISPLAY_MANAGER:-0} == 1 ]]; then
+    touch arch-probe/test-display-manager
+else
+    rm -f arch-probe/test-display-manager
 fi
 truncate -s 768M arch-probe.img
 mkfs.ext4 -q -F -d arch-probe arch-probe.img
