@@ -18,6 +18,14 @@ read -r wrapper_owner wrapper_pid wrapper_unit wrapper_main wrapper_epoch <<<"$w
 read -r compositor_owner compositor_pid compositor_unit compositor_main compositor_epoch <<<"$compositor"
 read -r old_owner old_pid old_unit old_main old_epoch <<<"$before"
 
+wayland_display=$(systemctl --user show-environment | grep -m1 '^WAYLAND_DISPLAY=')
+check_wayland_peer() {
+    local report
+    report=$(env -u WAYLAND_SOCKET "$wayland_display" "$peer" --wayland-peer)
+    printf 'Wayland: %s\n' "$report"
+    [[ $report == "wayland-peer $wrapper_pid $kwin_service $wrapper_main $compositor_epoch" ]]
+}
+
 printf 'Wrapper: %s\nCompositor: %s\nShell before: %s\n' "$wrapper" "$compositor" "$before"
 [[ $wrapper_unit == "$kwin_service" && $compositor_unit == "$kwin_service" ]]
 [[ $wrapper_pid == "$wrapper_main" && $wrapper_pid == "$compositor_main" ]]
@@ -25,6 +33,7 @@ printf 'Wrapper: %s\nCompositor: %s\nShell before: %s\n' "$wrapper" "$compositor
 [[ $wrapper_epoch == "$compositor_epoch" && $wrapper_epoch != 00000000000000000000000000000000 ]]
 [[ $old_unit == "$shell_service" && $old_pid == "$old_main" && $old_epoch != 00000000000000000000000000000000 ]]
 
+check_wayland_peer
 systemctl --user restart "$shell_service"
 after=$("$peer" org.kde.plasmashell)
 read -r new_owner new_pid new_unit new_main new_epoch <<<"$after"
@@ -36,4 +45,5 @@ if "$peer" "$old_owner"; then
     exit 1
 fi
 [[ $("$peer" org.kde.KWin) == "$compositor" ]]
+check_wayland_peer
 echo 'Managed Plasma restart identity probe passed'

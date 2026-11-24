@@ -1,6 +1,6 @@
 # Private wallpaper startup and restart design
 
-**Design only.** First implementation target: a single, systemd-managed
+**Managed authorization design; late attachment implemented.** First target: a single, systemd-managed
 Plasma Wayland session per user bus. Do not change who starts KWin or
 Plasma, or make either wait on wallpaper. Classic startup, unmanaged
 shells, ambiguous compositor identity, and missing authorization
@@ -104,11 +104,9 @@ production. Keep the legacy and private producer paths mutually exclusive.
 
 ## Attach the publisher after a late grant
 
-Today `DesktopView` creates its timer and connects publisher signals in
-its constructor only if `LockWallpaperConnection::instance()` already
-exists (or the legacy test path is enabled). Production must not rely on
-that ordering: the asynchronous reply can arrive after `ShellCorona`
-has created and rendered the desktop views.
+`DesktopView` no longer depends on having a producer FD at construction.
+The asynchronous grant can arrive after `ShellCorona` has created and
+rendered the desktop views.
 
 Create a session-local publisher controller before `corona.init()`. Its
 current connection and grant epoch are observable on the GUI thread.
@@ -203,6 +201,12 @@ in the same KWin service invocation. The shell matched the MainPID of
 `plasma-plasmashell.service` before and after an explicit guest restart;
 its PID, unique bus owner and invocation ID all changed, the old owner
 no longer resolved, and the compositor identity stayed unchanged.
+A fresh libwayland connection to the same normal socket also reported
+the wrapper MainPID via `SO_PEERPIDFD`, and its process FD resolved to
+the same unit and invocation as the compositor before and after restart.
+The manager call was pinned to its unique name and sd-bus verified
+the reply sender. The separate Qt probe verified access to the native
+Wayland socket in the isolated 6.8.3 wrapper setup, not inside Fedora.
 This verifies the manager/bus prerequisites, not the patched 6.8.3
 integration or automatic restart on failure.
 
@@ -224,6 +228,25 @@ that launcher owns the greeter process. The
 [managed shell service](https://github.com/KDE/plasma-workspace/blob/v6.8.3/shell/plasma-plasmashell.service.in)
 has no analogous FD delivery. A bounded upstream search found no
 existing wallpaper-only pre-greeter handoff or managed shell grant to reuse.
+
+## Control-plane implementation constraint
+
+Qt 6.12's [public `QDBusMessage::service()` implementation](https://github.com/qt/qtbase/blob/v6.12.0/src/dbus/qdbusmessage.cpp)
+returns an empty string for method replies, confirmed with a local
+`GetUnitByPIDFD` call. Do not omit the sender check or use Qt internals
+to recover it. sd-bus exposes the sender, but opening a separate
+sd-bus connection does not inherit the existing KDE service's unique
+name. Simply moving the grant call there would violate the peer check.
+
+One candidate keeps the two KDE bus identities on Qt and moves only
+the FD delivery to a unicast callback to the shell. The receiver
+checks the incoming call's authenticated sender and consumes a
+single-use request bound to the current epoch. An acknowledgement is
+not a grant. Use sd-bus for pinned user-manager queries where the reply
+sender matters, not to impersonate either Qt bus identity. The isolated
+`prototype/probe-grant-callback.cpp` confirmed CLOEXEC FD delivery and
+rejection of a wrong sender, wrong request and replay. It does not
+exercise the manager watchers, revalidation or cache revocation.
 
 ## Implementation acceptance tests
 
