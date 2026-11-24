@@ -46,7 +46,10 @@ are tested against the live compositor.
    frames on two outputs, and black fallback after system-bus loss.
    A separate locked-restart probe confirmed black underlay samples
    after retirement on both outputs, with greeter dispatch held for readback.
-   Native timing, physical outputs, GPU sharing and unlock remain separate.
+   Plasma Login Manager autologin also passed valid, black, and ungated
+   lock cases on the virtual backend. Authorization revocation remains
+   asynchronous. Native timing, physical outputs, GPU sharing and unlock
+   remain separate.
 
 ## Vision check
 

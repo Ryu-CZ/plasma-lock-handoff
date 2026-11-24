@@ -74,10 +74,14 @@ if [[ ${PROBE_LOCKED_REVOCATION:-0} == 1 ]]; then
 else
     rm -f arch-probe/test-locked-revocation
 fi
+rm -f arch-probe/test-display-manager{,-black,-ungated}
 if [[ ${PROBE_DISPLAY_MANAGER:-0} == 1 ]]; then
     touch arch-probe/test-display-manager
-else
-    rm -f arch-probe/test-display-manager
+    case ${PROBE_DISPLAY_MANAGER_MODE:-valid} in
+        valid) ;;
+        black|ungated) touch "arch-probe/test-display-manager-$PROBE_DISPLAY_MANAGER_MODE" ;;
+        *) echo 'Expected display-manager mode valid, black, or ungated' >&2; exit 2 ;;
+    esac
 fi
 truncate -s 768M arch-probe.img
 mkfs.ext4 -q -F -d arch-probe arch-probe.img

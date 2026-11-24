@@ -32,10 +32,10 @@ index 0babc07..c1aff0b 100644
  }
  }
 diff --git a/src/managed-identity-monitor.cpp b/src/managed-identity-monitor.cpp
-index d85193e..2ac5354 100644
+index 6c83561..1d4a6eb 100644
 --- a/src/managed-identity-monitor.cpp
 +++ b/src/managed-identity-monitor.cpp
-@@ -54,6 +54,13 @@ void Monitor::start()
+@@ -65,6 +65,13 @@ void Monitor::start()
      m_started = true;
      m_user = QDBusConnection::connectToBus(m_address, QString::fromLatin1(userConnection));
      m_system = QDBusConnection::connectToBus(QString::fromLatin1(systemBus), QString::fromLatin1(systemConnection));
@@ -49,7 +49,7 @@ index d85193e..2ac5354 100644
      for (auto *bus : {&m_user, &m_system}) {
          auto names = QStringList{QString::fromLatin1(manager)};
          if (bus == &m_user) {
-@@ -63,12 +70,21 @@ void Monitor::start()
+@@ -74,12 +81,21 @@ void Monitor::start()
          watch->setConnection(*bus);
          watch->setWatchMode(QDBusServiceWatcher::WatchForOwnerChange);
          watch->setWatchedServices(names);
@@ -73,7 +73,7 @@ index d85193e..2ac5354 100644
              return;
          }
          if (!result || std::chrono::steady_clock::now() - m_requestedAt > std::chrono::milliseconds(1700)
-@@ -77,6 +93,17 @@ void Monitor::start()
+@@ -88,6 +104,17 @@ void Monitor::start()
              return;
          }
          accept(*result);
@@ -92,7 +92,7 @@ index d85193e..2ac5354 100644
      m_retry.start();
      request();
 diff --git a/src/wayland/keyboard.cpp b/src/wayland/keyboard.cpp
-index e64fa73..fc84362 100644
+index e64fa73..1c1a6f7 100644
 --- a/src/wayland/keyboard.cpp
 +++ b/src/wayland/keyboard.cpp
 @@ -6,6 +6,8 @@
@@ -104,18 +104,19 @@ index e64fa73..fc84362 100644
  #include "seat.h"
  #include "seat_p.h"
  #include "surface.h"
-@@ -215,6 +217,9 @@ void KeyboardInterface::sendKey(quint32 key, KeyboardKeyState state, ClientConne
+@@ -215,6 +217,10 @@ void KeyboardInterface::sendKey(quint32 key, KeyboardKeyState state, ClientConne
              continue;
          }
          d->send_key(keyboardResource->handle, serial, d->seat->timestamp().count(), key, waylandState);
-+        if (key == KEY_F8 && qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1) {
++        if (key == KEY_F8 && (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1
++                              || qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_UNGATED") == 1)) {
 +            qInfo("Guest key sent: locker=%d state=%u", client == waylandServer()->screenLockerClientConnection(), waylandState);
 +        }
      }
  }
 
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 3264377..3cdb74c 100644
+index 3264377..c22a2c6 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
 @@ -23,9 +23,19 @@
@@ -139,7 +140,7 @@ index 3264377..3cdb74c 100644
  #include <QDBusConnection>
  #endif
  #include "main.h"
-@@ -666,6 +676,117 @@ void WaylandServer::initWorkspace()
+@@ -666,6 +676,120 @@ void WaylandServer::initWorkspace()
 
      if (kwinApp()->supportsLockScreen()) {
          initScreenLocker();
@@ -240,6 +241,9 @@ index 3264377..3cdb74c 100644
 +                    }
 +                });
 +            }
++        }
++        if (qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1
++            || qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_UNGATED") == 1) {
 +            connect(workspace(), &Workspace::windowAdded, this, [this, injected = false](Window *window) mutable {
 +                if (window->isLockScreen()) {
 +                    qInfo("Guest greeter above layer: %d", window->layer() == AboveLayer);

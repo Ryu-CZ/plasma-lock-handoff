@@ -32,8 +32,13 @@ mkdir -p /home/probe/.config/systemd/user/{plasma-kwin_wayland,plasma-plasmashel
 kwin=/home/probe/.config/systemd/user/plasma-kwin_wayland.service.d/probe.conf
 shell=/home/probe/.config/systemd/user/plasma-plasmashell.service.d/probe.conf
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wrapper --virtual --width 1280 --height 1024 --output-count 2' \
-    'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
+    'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
     'Environment=PATH=/opt/probe/bin:/usr/bin LD_LIBRARY_PATH=/opt/probe/lib KWIN_DRM_DEVICES=/dev/udmabuf LIBGL_ALWAYS_SOFTWARE=1' >"$kwin"
+if [[ -f /opt/probe/test-display-manager-ungated ]]; then
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_WALLPAPER_UNGATED=1' >>"$kwin"
+else
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME=1' >>"$kwin"
+fi
 if [[ -f /opt/probe/test-locked-revocation ]]; then
     printf '%s\n' 'Environment=KWIN_TEST_MANAGED_LOCKED_REVOCATION=1' >>"$kwin"
 fi
@@ -45,6 +50,9 @@ printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --n
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
     'TimeoutStopSec=5s' 'Restart=no' >"$shell"
 chown -R probe:probe /home/probe/.config
+if [[ -f /opt/probe/test-display-manager-black ]]; then
+    printf '%s\n' 'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=0' >>"$shell"
+fi
 if [[ -f /opt/probe/test-display-manager ]]; then
     # A prebuilt base guest can also be reused with a signed package payload.
     if [[ ! -x /usr/bin/plasmalogin ]]; then
@@ -117,9 +125,36 @@ wait_cache() {
     return 1
 }
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
-wait_cache "$old"
+if [[ ! -f /opt/probe/test-display-manager-black ]]; then
+    wait_cache "$old"
+fi
 if [[ -f /opt/probe/test-display-manager ]]; then
-    echo ARCH_DISPLAY_MANAGER_CACHES_READY
+    user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
+    for ((i=0; i<50; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq 'Guest key sent: locker=1 state=0' <<<"$logs" && break
+        sleep 0.2
+    done
+    grep -E 'Guest (first locked|greeter above layer|key sent)' <<<"$logs"
+    if [[ -f /opt/probe/test-display-manager-black ]]; then
+        for output in Virtual-0 Virtual-1; do
+            grep -Fxq "Guest first locked fallback: \"$output\" black=true" <<<"$logs"
+        done
+        if grep -Fq 'Managed wallpaper cached:' <<<"$logs"; then exit 1; fi
+    elif [[ -f /opt/probe/test-display-manager-ungated ]]; then
+        if grep -Fq 'Guest first locked presentation:' <<<"$logs"; then exit 1; fi
+    else
+        for output in Virtual-0 Virtual-1; do
+            grep -Fxq "Guest first locked presentation: \"$output\" match=true desktopFocus=false" <<<"$logs"
+        done
+    fi
+    [[ $(grep -Fxc 'Guest greeter above layer: 1' <<<"$logs") == 2 ]]
+    for state in 0 1; do
+        grep -Fxq "Guest key sent: locker=1 state=$state" <<<"$logs"
+    done
+    if grep -Fq 'Guest key sent: locker=0' <<<"$logs"; then exit 1; fi
+    [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+    echo ARCH_DISPLAY_MANAGER_HANDOFF_LOCKED
     exit 0
 fi
 if [[ -f /opt/probe/test-locked-revocation ]]; then

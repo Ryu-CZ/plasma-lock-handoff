@@ -270,7 +270,12 @@ checks replacement and republishing after resize. The existing fixture
 and legacy D-Bus smoke tests remain a separate runner mode. In
 `managed-denied`, both binaries opt in, but the disposable non-systemd
 bus qualifies for no grant: lock stays black on both outputs until
-the greeter maps. This launcher cannot establish managed success. In particular, production needs a stable binding
+the greeter maps. This launcher cannot establish managed success. Use the
+[display-manager guest modes](STARTUP.md#current-acceptance-matrix) for
+the normal Plasma startup path. Those runs use a virtual backend; the
+ungated run checks input and stacking, not first-frame pixels or latency.
+
+Production still needs a stable binding
 between the shell's screen and the compositor output across replug, and a
 way to retry a publication that was ignored during lock.
 
@@ -279,8 +284,9 @@ way to retry a publication that was ignored during lock.
 Do not promote the RGB D-Bus prototype to a production interface.
 [TRANSPORT.md](TRANSPORT.md) maps the relevant existing APIs and describes
 the private endpoint verified with both the bounded SHM fixture and a
-real Plasma publisher. GPU sharing and production launch integration are
-follow-ups, not verified behavior.
+real Plasma publisher. The existing-connection managed path has passed
+a disposable display-manager login; live deployment and GPU sharing
+remain follow-ups.
 
 Keep unlock separate. Retaining a greeter image would need its own review
 of what is retained and when desktop input is restored. No unlock change
