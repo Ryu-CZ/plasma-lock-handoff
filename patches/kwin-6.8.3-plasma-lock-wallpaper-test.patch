@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index e083f77..652f5cb 100644
+index e083f77..127e3e6 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -44,12 +44,19 @@
@@ -30,7 +30,7 @@ index e083f77..652f5cb 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -779,6 +787,153 @@ void LockScreenTest::testPrivateWallpaperProducer()
+@@ -779,6 +787,191 @@ void LockScreenTest::testPrivateWallpaperProducer()
      UNLOCK;
  }
  
@@ -118,7 +118,21 @@ index e083f77..652f5cb 100644
 +    desktop.window->move(outputs[0]->geometry().topLeft());
 +    QTRY_COMPARE(outputPixel(outputs[0]), QColor(Qt::blue));
 +
-+    const auto checkLock = [&](QColor first, QColor second) {
++    std::unique_ptr<KWayland::Client::Keyboard> keyboard(m_seat->createKeyboard());
++    QVERIFY(keyboard);
++    QSignalSpy entered(keyboard.get(), &KWayland::Client::Keyboard::entered);
++    QSignalSpy left(keyboard.get(), &KWayland::Client::Keyboard::left);
++    QSignalSpy keys(keyboard.get(), &KWayland::Client::Keyboard::keyChanged);
++    QTRY_COMPARE(entered.count(), 1);
++    quint32 timestamp = 1;
++    const auto pressFunctionKey = [&] {
++        KEYPRESS(KEY_F8);
++        KEYRELEASE(KEY_F8);
++    };
++    pressFunctionKey();
++    QTRY_COMPARE(keys.count(), 2);
++
++    const auto checkLock = [&](QColor first, QColor second, bool checkInputAndStacking = false) {
 +        std::optional<QColor> presented[2];
 +        const auto watch = [&](int index) {
 +            auto *output = outputs[index];
@@ -142,13 +156,37 @@ index e083f77..652f5cb 100644
 +        QTRY_VERIFY(presented[0] && presented[1]);
 +        QCOMPARE(*presented[0], first);
 +        QCOMPARE(*presented[1], second);
++        if (checkInputAndStacking) {
++            server->display()->flush();
++            QTRY_COMPARE(left.count(), 1);
++            // Use a non-text key; do not type into the greeter.
++            pressFunctionKey();
++        }
 +        QSignalSpy greeterAdded(workspace(), &Workspace::windowAdded);
 +        dispatch->setEnabled(true);
 +        QVERIFY(greeterAdded.wait());
-+        QVERIFY(greeterAdded.first().first().value<Window *>()->isLockScreen());
++        auto *greeter = greeterAdded.first().first().value<Window *>();
++        QVERIFY(greeter->isLockScreen());
++        if (checkInputAndStacking) {
++            QCOMPARE(greeter->layer(), AboveLayer);
++            const auto &stack = workspace()->stackingOrder();
++            const auto desktopIndex = stack.indexOf(desktop.window);
++            QVERIFY(desktopIndex >= 0);
++            QVERIFY(stack.indexOf(greeter) > desktopIndex);
++            pressFunctionKey();
++            QVERIFY(Test::waylandSync());
++            QCOMPARE(keys.count(), 2);
++            QCOMPARE(entered.count(), 1);
++            QCOMPARE(left.count(), 1);
++        }
 +        UNLOCK;
++        if (checkInputAndStacking) {
++            QTRY_COMPARE(entered.count(), 2);
++            pressFunctionKey();
++            QTRY_COMPARE(keys.count(), 4);
++        }
 +    };
-+    checkLock(expected[0], expected[1]);
++    checkLock(expected[0], expected[1], true);
 +    if (QTest::currentTestFailed()) {
 +        return;
 +    }

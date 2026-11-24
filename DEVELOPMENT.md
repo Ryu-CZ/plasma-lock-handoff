@@ -225,7 +225,11 @@ shell with a private inherited socket, keeps its ordinary desktop
 connection separate, and disables both ends of the legacy pixel transport.
 D-Bus is still used to configure test wallpapers on the private bus.
 The test holds the greeter back for the first newly rendered locked frame
-checks and does not save frame images.
+checks and does not save frame images. With the private publisher still
+connected, it also sends a non-text function key before and after the
+greeter maps: the desktop loses keyboard focus and receives neither key
+event until unlock restores focus. The mapped greeter is in the above
+layer and stacks above the test desktop window.
 
 Two final solid-color runs and three image runs each passed all seven
 fixture/regression checks and the real-shell test. The test checks wallpaper
