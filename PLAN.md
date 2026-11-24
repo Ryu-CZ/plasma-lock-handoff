@@ -44,7 +44,8 @@ are tested against the live compositor.
    A matched-runtime guest verified managed restart renewal, stale
    lookup rejection after a real owner change, matching first locked
    frames on two outputs, and black fallback after system-bus loss.
-   Retirement while locked was checked by cache logs, not frame pixels.
+   A separate locked-restart probe confirmed black underlay samples
+   after retirement on both outputs, with greeter dispatch held for readback.
    Native timing, physical outputs, GPU sharing and unlock remain separate.
 
 ## Vision check

@@ -32,6 +32,9 @@ shell=/home/probe/.config/systemd/user/plasma-plasmashell.service.d/probe.conf
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/kwin_wayland_wrapper --virtual --width 1280 --height 1024 --output-count 2' \
     'Environment=KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 KWIN_TEST_MANAGED_WALLPAPER_TRACE=1 KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME=1 KSCREENLOCKER_EXPERIMENTAL_WALLPAPER_UNDERLAY=1' \
     'Environment=PATH=/opt/probe/bin:/usr/bin LD_LIBRARY_PATH=/opt/probe/lib KWIN_DRM_DEVICES=/dev/udmabuf LIBGL_ALWAYS_SOFTWARE=1' >"$kwin"
+if [[ -f /opt/probe/test-locked-revocation ]]; then
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_LOCKED_REVOCATION=1' >>"$kwin"
+fi
 if [[ -f /opt/probe/test-lookup-race ]]; then
     printf '%s\n' 'Environment=KWIN_TEST_MANAGED_LOOKUP_RACE=1' >>"$kwin"
 fi
@@ -67,6 +70,36 @@ wait_cache() {
 }
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 wait_cache "$old"
+if [[ -f /opt/probe/test-locked-revocation ]]; then
+    user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock
+    for ((i=0; i<30; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs" \
+            && grep -Fxq 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs" && break
+        sleep 0.2
+    done
+    for output in Virtual-0 Virtual-1; do
+        grep -Fx "Guest first locked presentation: \"$output\" match=true desktopFocus=false" <<<"$logs"
+    done
+    user systemctl --user restart --no-block plasma-plasmashell.service
+    for ((i=0; i<50; ++i)); do
+        logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+        grep -Fxq 'Guest locked revocation underlay: "Virtual-0" black=true' <<<"$logs" \
+            && grep -Fxq 'Guest locked revocation underlay: "Virtual-1" black=true' <<<"$logs" && break
+        sleep 0.2
+    done
+    grep -Fx "Managed wallpaper producer retired: $old" <<<"$logs"
+    for output in Virtual-0 Virtual-1; do
+        grep -Fx "Guest locked revocation underlay: \"$output\" black=true" <<<"$logs"
+    done
+    if grep -Fq 'Guest greeter above layer:' <<<"$logs"; then
+        echo 'Greeter mapped before isolated underlay inspection' >&2
+        exit 1
+    fi
+    [[ $(user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive) == 'b true' ]]
+    echo ARCH_LOCKED_REVOCATION_BLACK
+    exit 0
+fi
 if [[ -f /opt/probe/test-system-bus-loss ]]; then
     # Cut the system bus without touching the Wayland connection or user bus.
     broker=$(systemctl show -p Id --value dbus.service)

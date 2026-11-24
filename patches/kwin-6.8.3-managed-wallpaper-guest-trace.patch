@@ -115,7 +115,7 @@ index e64fa73..fc84362 100644
  }
 
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 3264377..8b7f45c 100644
+index 3264377..3cdb74c 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
 @@ -23,9 +23,19 @@
@@ -139,7 +139,7 @@ index 3264377..8b7f45c 100644
  #include <QDBusConnection>
  #endif
  #include "main.h"
-@@ -666,6 +676,102 @@ void WaylandServer::initWorkspace()
+@@ -666,6 +676,117 @@ void WaylandServer::initWorkspace()
 
      if (kwinApp()->supportsLockScreen()) {
          initScreenLocker();
@@ -185,14 +185,19 @@ index 3264377..8b7f45c 100644
 +            for (auto *output : outputs) {
 +                auto *backend = output->backendOutput();
 +                auto *loop = backend->renderLoop();
-+                connect(loop, &RenderLoop::framePresented, this, [this, output, backend, loop, sampled, armed, total = outputs.size()] {
++                connect(loop, &RenderLoop::framePresented, this, [this, output, backend, loop, sampled, armed, total = outputs.size(),
++                                                                   waitForRevocation = qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_LOCKED_REVOCATION") == 1,
++                                                                   blackSeen = false]() mutable {
 +                    auto *dispatch = m_display->findChild<QSocketNotifier *>();
-+                    if (!*armed || !isScreenLocked() || !dispatch || dispatch->isEnabled() || sampled->contains(loop)) {
++                    if (!*armed || !isScreenLocked() || !dispatch || dispatch->isEnabled()) {
 +                        return;
 +                    }
-+                    sampled->insert(loop);
-+                    const auto layers = Compositor::self()->backend()->compatibleOutputLayers(backend);
 +                    const auto cached = effects->scene()->cachedLockWallpaper(output);
++                    const bool fallback = waitForRevocation && sampled->size() == total && cached.isNull();
++                    if ((!fallback && sampled->contains(loop)) || blackSeen) {
++                        return;
++                    }
++                    const auto layers = Compositor::self()->backend()->compatibleOutputLayers(backend);
 +                    QImage rendered;
 +                    if (!layers.isEmpty() && effects->makeOpenGLContextCurrent()) {
 +                        if (const auto texture = static_cast<VirtualEglLayer *>(layers.front())->texture()) {
@@ -200,6 +205,16 @@ index 3264377..8b7f45c 100644
 +                        }
 +                    }
 +                    const bool matched = !cached.isNull() && !rendered.isNull() && cached.pixelColor(10, 10) == rendered.pixelColor(10, 10);
++                    if (fallback && !rendered.isNull()) {
++                        const bool black = rendered.pixelColor(10, 10) == Qt::black;
++                        qInfo().nospace() << "Guest locked revocation underlay: " << output->name() << " black=" << black;
++                        if (black) {
++                            blackSeen = true;
++                            // Keep Wayland dispatch paused until the guest ends.
++                        }
++                        return;
++                    }
++                    sampled->insert(loop);
 +                    if (cached.isNull() && !rendered.isNull()) {
 +                        bool black = true;
 +                        for (int y = 0; black && y < rendered.height(); ++y) {
@@ -220,7 +235,7 @@ index 3264377..8b7f45c 100644
 +                    const auto *focus = seat()->focusedKeyboardSurface();
 +                    qInfo().nospace() << "Guest first locked presentation: " << output->name() << " match=" << matched
 +                                      << " desktopFocus=" << bool(focus && focus->client() != screenLockerClientConnection());
-+                    if (sampled->size() == total) {
++                    if (sampled->size() == total && !waitForRevocation) {
 +                        dispatch->setEnabled(true);
 +                    }
 +                });

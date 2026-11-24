@@ -404,8 +404,8 @@ bash prototype/probe-stage-managed-guest.sh "$build/vm" "$build"
 bash prototype/probe-managed-guest-run.sh "$build/vm"
 ```
 
-Set `PROBE_SYSTEM_BUS_LOSS=1` or `PROBE_LOOKUP_RACE=1` on the
-staging command to isolate that scenario from the restart sequence.
+Set one of `PROBE_SYSTEM_BUS_LOSS=1`, `PROBE_LOOKUP_RACE=1`, or
+`PROBE_LOCKED_REVOCATION=1` on the staging command to isolate that scenario.
 
 The guest boots with a private serial console, a read-only payload disk
 and a disposable overlay on the system image. The runner shuts down
@@ -427,4 +427,4 @@ locked. Do not save private pixels or request unlock.
 | System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |
 | Pending resolution | A guest-only gate held a completed refresh before KWin applied it. When a real unmanaged `plasmashell --replace` changed the primary owner, KWin discarded the old result by epoch. The unmanaged shell filled neither cache. A subsequent managed shell filled both and its first locked frames matched. This tests an owner notification delivered before result application, not all orderings. |
 | Remaining races | Abrupt user-bus loss and reconnect remain unverified. |
-| Restart while locked | The matched-runtime guest verifies old producer retirement and no new cache in four seconds, and ends locked. No locked-frame pixels, keyboard or prompt checks ran in that guest case. |
+| Restart while locked | The full guest sequence verifies retirement and no new cache in four seconds. A separate guest run held greeter dispatch, saw valid first locked samples on both outputs, then restarted the managed shell and read back a black underlay sample on each output after retirement. Both cases ended locked. The readback does not measure the greeter’s own pixels or production timing. |
