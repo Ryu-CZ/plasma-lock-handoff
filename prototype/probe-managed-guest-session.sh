@@ -178,13 +178,21 @@ for ((i=0; i<60; ++i)); do
     logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
     grep -Fxq 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs" \
         && grep -Fxq 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs" \
-        && grep -Fxq 'Guest greeter above layer: 1' <<<"$logs" && break
+        && grep -Fxq 'Guest greeter above layer: 1' <<<"$logs" \
+        && grep -Fxq 'Guest key sent: locker=1 state=0' <<<"$logs" && break
     sleep 0.2
 done
 grep -E 'Guest first locked presentation|Guest greeter above layer|Guest sample diagnostics|Guest wallpaper invalidated|Guest identity|Guest owner change|Guest unit notification|Managed wallpaper' <<<"$logs" | tail -35
 grep -Fx 'Guest first locked presentation: "Virtual-0" match=true desktopFocus=false' <<<"$logs"
 grep -Fx 'Guest first locked presentation: "Virtual-1" match=true desktopFocus=false' <<<"$logs"
 grep -Fx 'Guest greeter above layer: 1' <<<"$logs"
+for state in 0 1; do
+    grep -Fx "Guest key sent: locker=1 state=$state" <<<"$logs"
+done
+if grep -Fq 'Guest key sent: locker=0' <<<"$logs"; then
+    echo 'Locked F8 event sent to a non-greeter client' >&2
+    exit 1
+fi
 if [[ -f /opt/probe/test-lookup-race ]]; then
     echo ARCH_PENDING_LOOKUP_DISCARDED_SUCCESSOR_LOCKED
     exit 0

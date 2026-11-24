@@ -91,17 +91,43 @@ index d85193e..2ac5354 100644
      });
      m_retry.start();
      request();
+diff --git a/src/wayland/keyboard.cpp b/src/wayland/keyboard.cpp
+index e64fa73..fc84362 100644
+--- a/src/wayland/keyboard.cpp
++++ b/src/wayland/keyboard.cpp
+@@ -6,6 +6,8 @@
+ #include "clientconnection.h"
+ #include "display.h"
+ #include "keyboard_p.h"
++#include "wayland_server.h"
++#include <linux/input-event-codes.h>
+ #include "seat.h"
+ #include "seat_p.h"
+ #include "surface.h"
+@@ -215,6 +217,9 @@ void KeyboardInterface::sendKey(quint32 key, KeyboardKeyState state, ClientConne
+             continue;
+         }
+         d->send_key(keyboardResource->handle, serial, d->seat->timestamp().count(), key, waylandState);
++        if (key == KEY_F8 && qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1) {
++            qInfo("Guest key sent: locker=%d state=%u", client == waylandServer()->screenLockerClientConnection(), waylandState);
++        }
+     }
+ }
+
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 3264377..6a00042 100644
+index 3264377..8b7f45c 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
-@@ -23,9 +23,16 @@
+@@ -23,9 +23,19 @@
  #include "layershellv1integration.h"
  #include "layershellv1window.h"
  #include "lockwallpaperproducer.h"
 +#include "backends/virtual/virtual_backend.h"
 +#include "backends/virtual/virtual_egl_backend.h"
 +#include "core/renderloop_p.h"
++#include "input.h"
++#include "keyboard_input.h"
++#include <linux/input-event-codes.h>
 +#include "cursor.h"
 +#include "effect/effecthandler.h"
 +#include "opengl/gltexture.h"
@@ -113,7 +139,7 @@ index 3264377..6a00042 100644
  #include <QDBusConnection>
  #endif
  #include "main.h"
-@@ -666,6 +673,95 @@ void WaylandServer::initWorkspace()
+@@ -666,6 +676,102 @@ void WaylandServer::initWorkspace()
 
      if (kwinApp()->supportsLockScreen()) {
          initScreenLocker();
@@ -199,9 +225,16 @@ index 3264377..6a00042 100644
 +                    }
 +                });
 +            }
-+            connect(workspace(), &Workspace::windowAdded, this, [](Window *window) {
++            connect(workspace(), &Workspace::windowAdded, this, [this, injected = false](Window *window) mutable {
 +                if (window->isLockScreen()) {
 +                    qInfo("Guest greeter above layer: %d", window->layer() == AboveLayer);
++                    if (!injected) {
++                        injected = true;
++                        QTimer::singleShot(300, this, [] {
++                            input()->keyboard()->processKey(KEY_F8, KeyboardKeyState::Pressed, std::chrono::microseconds(1));
++                            input()->keyboard()->processKey(KEY_F8, KeyboardKeyState::Released, std::chrono::microseconds(2));
++                        });
++                    }
 +                }
 +            });
 +        }
