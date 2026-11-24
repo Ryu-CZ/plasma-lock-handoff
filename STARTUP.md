@@ -302,15 +302,16 @@ resources must not acquire authority when a new grant is created. The
 existing test socket can keep its disconnect behavior. Keep the legacy
 test publisher mutually exclusive.
 
-Plasma must integrate producer traffic with Qt's existing Wayland event
-handling rather than call `wl_display_dispatch` or drive a second read
-notifier on the borrowed display. A Qt extension can discover a late
-global; verify actual removal and rebind behavior with the real shell,
-including epoch changes and compositor reconnect, before relying on it.
-Authenticate the current compositor before binding or sending pixels.
-The trusted-manager anchor, ownership and invocation watches, and the
-full isolated lock/lifecycle tests remain open. This candidate sends
-neither the producer socket nor wallpaper pixels over D-Bus.
+The isolated `desktop-grant` scenario now exercises the real shell on
+Qt's borrowed display, without calling `wl_display_dispatch` or adding a
+read notifier. It withdraws the first grant and rebinds on the same
+normal connection; a deliberately retained old resource cannot change
+the new cache. Both solid-color and image runs passed the first locked
+frame, keyboard isolation and greeter stacking checks, and ended locked.
+This test selects the child by its fixture PID, disables reconnect,
+and does not authenticate the compositor. The production path needs
+both auth and display lifetime handling before sending pixels. No
+producer socket or wallpaper pixels crossed D-Bus in this scenario.
 
 ## Implementation acceptance tests
 
