@@ -337,10 +337,19 @@ previously failed check into permission without a fresh evaluation.
 
 Keep D-Bus name/manager queries and PIDFD identity separate from the
 Wayland producer. Neither a second D-Bus connection with a different
-unique name nor a reconnecting Qt display inherits authorization. The
-next implementation step is an async identity resolver, then two
-consumers: KWin to select and retire a Shell connection, and Plasma
-to approve the connected compositor before it binds or sends pixels.
+unique name nor a reconnecting Qt display inherits authorization. The reusable worker in
+`prototype/managed-identity.{h,cpp}` resolves a bounded identity
+snapshot without using either GUI event loop. It restricts the user
+bus to the standard per-user socket and checks that the system and
+user bus sockets' kernel peers are the matching socket-activating
+managers. An alternate user bus fails closed. The resolver retains
+process FDs and compares live processes, MainPID, active state, and
+invocation; replies from unexpected senders are rejected. In the Fedora
+guest it resolved the same wrapper and compositor before and after
+a managed shell restart, matched the new shell, and denied a disposable
+alternate bus. A snapshot cannot replace ongoing watches. Next, use it in KWin to select and
+retire a shell connection and in Plasma to approve the connected
+compositor before it binds or sends pixels.
 
 ## Implementation acceptance tests
 

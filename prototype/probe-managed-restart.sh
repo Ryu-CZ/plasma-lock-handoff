@@ -7,7 +7,9 @@ if [[ $(< /sys/class/dmi/id/product_name) != plasma-handoff-guest ]]; then
     exit 2
 fi
 
-peer="$(dirname -- "$0")/peer"
+probe_dir=$(dirname -- "$0")
+peer="$probe_dir/peer"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 shell_service=plasma-plasmashell.service
 kwin_service=plasma-kwin_wayland.service
 
@@ -43,6 +45,8 @@ printf 'Wrapper: %s\nCompositor: %s\nShell before: %s\n' "$wrapper" "$compositor
 [[ $old_unit == "$shell_service" && $old_pid == "$old_main" && $old_epoch != 00000000000000000000000000000000 ]]
 
 check_wayland_peer
+env -u WAYLAND_SOCKET "$wayland_display" "$probe_dir/resolver" --resolve
+dbus-run-session -- "$probe_dir/resolver" --expect-denied
 systemctl --user restart "$shell_service"
 after=$("$peer" org.kde.plasmashell)
 read -r new_owner new_pid new_unit new_main new_epoch <<<"$after"
@@ -55,5 +59,6 @@ if "$peer" "$old_owner"; then
 fi
 [[ $("$peer" org.kde.KWin) == "$compositor" ]]
 check_wayland_peer
+env -u WAYLAND_SOCKET "$wayland_display" "$probe_dir/resolver" --resolve
 [[ $("$peer" --manager-anchor org.freedesktop.systemd1) == "$anchor" ]]
 echo 'Managed Plasma restart identity probe passed'

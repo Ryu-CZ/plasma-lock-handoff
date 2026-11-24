@@ -11,6 +11,8 @@ cd "$1"
 mkdir -p guest
 cc -std=gnu17 -Wall -Wextra -Werror "$source_dir/probe-managed-peer.c" \
     -o guest/peer $(pkg-config --cflags --libs libsystemd wayland-client)
+c++ -std=c++20 -Wall -Wextra -Werror "$source_dir/managed-identity.cpp" \
+    "$source_dir/probe-managed-identity.cpp" -o guest/resolver $(pkg-config --cflags --libs libsystemd wayland-client)
 cp "$source_dir/probe-managed-restart.sh" guest/restart.sh
 iso=Fedora-KDE-Desktop-Live-45-1.4.x86_64.iso
 [[ -f "$iso" ]]
