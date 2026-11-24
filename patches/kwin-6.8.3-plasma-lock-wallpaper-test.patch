@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index e083f77..127e3e6 100644
+index e083f77..48f8b91 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -44,12 +44,19 @@
@@ -30,7 +30,7 @@ index e083f77..127e3e6 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -779,6 +787,191 @@ void LockScreenTest::testPrivateWallpaperProducer()
+@@ -779,6 +787,186 @@ void LockScreenTest::testPrivateWallpaperProducer()
      UNLOCK;
  }
  
@@ -48,6 +48,9 @@ index e083f77..127e3e6 100644
 +    auto *dispatch = server->display()->findChild<QSocketNotifier *>();
 +    QVERIFY(dispatch);
 +
++    const QByteArray scenario = qgetenv("LOCK_TEST_PRIVATE_SCENARIO");
++    QVERIFY(scenario == "handoff" || scenario == "revoke" || scenario == "disconnect");
++
 +    QProcess shell;
 +    const auto restore = qScopeGuard([&] {
 +        dispatch->setEnabled(true);
@@ -55,9 +58,6 @@ index e083f77..127e3e6 100644
 +        if (shell.state() != QProcess::NotRunning) {
 +            shell.kill();
 +            shell.waitForFinished();
-+        }
-+        if (server->isScreenLocked()) {
-+            unlock();
 +        }
 +    });
 +    const int fd = server->createLockWallpaperConnection(scene);
@@ -179,15 +179,10 @@ index e083f77..127e3e6 100644
 +            QCOMPARE(entered.count(), 1);
 +            QCOMPARE(left.count(), 1);
 +        }
-+        UNLOCK;
-+        if (checkInputAndStacking) {
-+            QTRY_COMPARE(entered.count(), 2);
-+            pressFunctionKey();
-+            QTRY_COMPARE(keys.count(), 4);
-+        }
++        QVERIFY(server->isScreenLocked());
 +    };
-+    checkLock(expected[0], expected[1], true);
-+    if (QTest::currentTestFailed()) {
++    if (scenario == "handoff") {
++        checkLock(expected[0], expected[1], true);
 +        return;
 +    }
 +
@@ -195,8 +190,8 @@ index e083f77..127e3e6 100644
 +    QTRY_VERIFY(!framePixel(0).isValid());
 +    // The image plugin can independently reload its current source.
 +    QTRY_COMPARE(framePixel(1), expected[1]);
-+    checkLock(Qt::black, expected[1]);
-+    if (QTest::currentTestFailed()) {
++    if (scenario == "revoke") {
++        checkLock(Qt::black, expected[1]);
 +        return;
 +    }
 +

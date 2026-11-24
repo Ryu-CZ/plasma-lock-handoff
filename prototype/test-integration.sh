@@ -46,10 +46,6 @@ else
     kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.color
     kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.color --group General --key Color 111,58,130
 fi
-timeout -k 3 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL \
-    "$kwin_bin/testLockScreen" testWallpaperHandoff testWallpaperInvalidatedOnResize \
-    testPrivateWallpaperProducer testKeyboard testStackingOrder
-
 # Allow only the service Plasma needs to load its desktop in the transport test.
 cp /usr/share/dbus-1/services/org.kde.ActivityManager.service "$tmp/services/"
 printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>' \
@@ -57,12 +53,26 @@ printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>'
     '<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>' >"$tmp/dbus.conf"
 
 if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
-    QT_QPA_PLATFORM=offscreen timeout -k 3 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \
-        env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL -u PLASMA_EXPERIMENTAL_LOCK_WALLPAPER \
-        LOCK_TEST_PRIVATE_PLASMASHELL="$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL" \
-        "$kwin_bin/testLockScreen" testPlasmaWallpaperProducer
+    # Each scenario exits its own compositor while still locked.
+    for scenario in handoff revoke disconnect; do
+        echo "Private wallpaper scenario: $scenario"
+        session="$tmp/$scenario"
+        mkdir -p -m 700 "$session"/{runtime,config,cache,data,state}
+        cp "$XDG_CONFIG_HOME/kscreenlockerrc" "$session/config/"
+        HOME="$session" XDG_RUNTIME_DIR="$session/runtime" XDG_CONFIG_HOME="$session/config" \
+            XDG_CACHE_HOME="$session/cache" XDG_DATA_HOME="$session/data" XDG_STATE_HOME="$session/state" \
+            QT_QPA_PLATFORM=offscreen timeout -k 3 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \
+            env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL -u PLASMA_EXPERIMENTAL_LOCK_WALLPAPER -u KWIN_LOCK_TEST_CAPTURE_DIR \
+            LOCK_TEST_PRIVATE_PLASMASHELL="$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL" \
+            LOCK_TEST_PRIVATE_SCENARIO="$scenario" \
+            "$kwin_bin/testLockScreen" testPlasmaWallpaperProducer
+    done
     exit
 fi
+
+timeout -k 3 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL \
+    "$kwin_bin/testLockScreen" testWallpaperHandoff testWallpaperInvalidatedOnResize \
+    testPrivateWallpaperProducer testKeyboard testStackingOrder
 
 export PLASMA_EXPERIMENTAL_LOCK_WALLPAPER=1 QT_LOGGING_RULES='kwin_core.debug=true'
 export HANDOFF_LOG="$tmp/kwin.log"

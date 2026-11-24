@@ -228,14 +228,16 @@ The test holds the greeter back for the first newly rendered locked frame
 checks and does not save frame images. With the private publisher still
 connected, it also sends a non-text function key before and after the
 greeter maps: the desktop loses keyboard focus and receives neither key
-event until unlock restores focus. The mapped greeter is in the above
-layer and stacks above the test desktop window.
+event during lock. The mapped greeter is in the above layer and stacks
+above the test desktop window.
 
-Two final solid-color runs and three image runs each passed all seven
-fixture/regression checks and the real-shell test. The test checks wallpaper
-replacement, invalidation on switching to an unsupported plugin,
-republishing after resize, and black fallback after terminating Plasma.
-The separate legacy D-Bus smoke test still passes. This is a headless test launcher, not a production
+Solid-color and image runs each passed all three real-shell scenarios.
+Handoff, unsupported-plugin revocation, and publisher disconnect each
+run in their own headless compositor with a fresh home, configuration,
+runtime directory and private bus. Each exits while locked, without
+requesting unlock or entering credentials. The disconnect scenario also
+checks replacement and republishing after resize. The existing fixture
+and legacy D-Bus smoke tests remain a separate runner mode. This is a headless test launcher, not a production
 session integration. In particular, production needs a stable binding
 between the shell's screen and the compositor output across replug, and a
 way to retry a publication that was ignored during lock.
