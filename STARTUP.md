@@ -419,9 +419,10 @@ Plasma Login Manager autologs in a disposable account through the stock
 `plasma.desktop` → `startplasma-wayland` entry. The harness does not start
 KWin or Plasma by hand; unit drop-ins select patched binaries and the
 two-output virtual backend. No credentials are entered. The two readback
-modes drain presentations and briefly hold greeter dispatch; `black`
-disables the publisher. The `ungated` mode observes stacking and keyboard
-dispatch without the drain or dispatch hold. These are not timing measurements.
+modes drain presentations and briefly hold greeter dispatch. Both
+`black` and `ungated` disable the publisher. The `ungated` mode observes
+stacking and keyboard dispatch without the drain or dispatch hold.
+These are not timing measurements.
 
 The guest boots with a private serial console, a read-only payload disk
 and a disposable overlay on the system image. The runner shuts down
@@ -438,7 +439,7 @@ locked. Do not save private pixels or request unlock.
 | Managed startup | Plasma Login Manager 6.8.3 created a logind Wayland session with service `plasmalogin-autologin`. The session target started the patched named KWin and Plasma units and both caches filled. The older explicit-unit runner remains available for lifecycle checks. |
 | Late grant and stale resources | The isolated real-shell `desktop-grant` fixture verifies late announcement, rebind and rejection of stale requests on normal Wayland connections. Delaying production authorization has not been tested. |
 | First locked presentation and input | Fixtures check both outputs, valid wallpaper and black fallback, keyboard delivery isolation and greeter stacking. The managed guest also checks first pre-greeter frames against the cached pixels, absence of desktop keyboard focus, and the greeter layer. After mapping, injected F8 press/release reached only the greeter’s Wayland keyboard resources, confirmed at server dispatch. |
-| Display-manager lock handoff | Three fresh autologin boots ended locked. Valid readback matched the cache sample on each output; without a publisher, both complete first frames were black. Both greeter windows were above-layer in all three modes, and F8 press/release went only to the greeter. The ungated run used no first-frame hold. |
+| Display-manager lock handoff | Three fresh autologin boots ended locked. Valid readback matched the cache sample on each output; without a publisher, both complete first frames were black. KWin admitted unlocked desktop surfaces on both outputs and admitted no non-greeter window surface through its draw filter after lock. Both greeter windows were above-layer in all three modes, and F8 press/release went only to the greeter. The ungated run mapped both greeters without a cache or first-frame hold. |
 | Explicit restart unlocked | The matched-runtime guest verifies old producer retirement before the replacement fills both caches. Automatic restart on crash is not covered. |
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
 | System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |

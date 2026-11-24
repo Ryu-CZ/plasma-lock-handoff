@@ -50,7 +50,7 @@ printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --n
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
     'TimeoutStopSec=5s' 'Restart=no' >"$shell"
 chown -R probe:probe /home/probe/.config
-if [[ -f /opt/probe/test-display-manager-black ]]; then
+if [[ -f /opt/probe/test-display-manager-black || -f /opt/probe/test-display-manager-ungated ]]; then
     printf '%s\n' 'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=0' >>"$shell"
 fi
 if [[ -f /opt/probe/test-display-manager ]]; then
@@ -125,7 +125,7 @@ wait_cache() {
     return 1
 }
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
-if [[ ! -f /opt/probe/test-display-manager-black ]]; then
+if [[ ! -f /opt/probe/test-display-manager-black && ! -f /opt/probe/test-display-manager-ungated ]]; then
     wait_cache "$old"
 fi
 if [[ -f /opt/probe/test-display-manager ]]; then
@@ -142,11 +142,15 @@ if [[ -f /opt/probe/test-display-manager ]]; then
         done
         if grep -Fq 'Managed wallpaper cached:' <<<"$logs"; then exit 1; fi
     elif [[ -f /opt/probe/test-display-manager-ungated ]]; then
-        if grep -Fq 'Guest first locked presentation:' <<<"$logs"; then exit 1; fi
+        if grep -Eq 'Guest first locked presentation:|Managed wallpaper cached:' <<<"$logs"; then exit 1; fi
+        echo 'Guest ungated lock: publisher disabled, no cache'
     else
         for output in Virtual-0 Virtual-1; do
             grep -Fxq "Guest first locked presentation: \"$output\" match=true desktopFocus=false" <<<"$logs"
+            grep -Fx "Guest unlocked desktop surface admitted: \"$output\"" <<<"$logs"
         done
+        if grep -F 'Guest locked desktop surface admitted:' <<<"$logs"; then exit 1; fi
+        echo 'Guest locked render: no desktop surfaces admitted'
     fi
     [[ $(grep -Fxc 'Guest greeter above layer: 1' <<<"$logs") == 2 ]]
     for state in 0 1; do

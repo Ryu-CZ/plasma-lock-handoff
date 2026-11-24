@@ -91,6 +91,34 @@ index 6c83561..1d4a6eb 100644
      });
      m_retry.start();
      request();
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 5d62abb..95bd3c7 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -944,8 +944,21 @@ bool WorkspaceScene::finalDrawWindow(const RenderTarget &renderTarget, const Ren
+     // null pointer delegate checks
+
+     auto &renderer = m_renderers[painted_delegate ? painted_delegate->renderDevice() : Compositor::self()->primaryDevice()];
+-    return renderer->renderItem(renderTarget, viewport, w->windowItem(), mask, deviceRegion, data, [this](Item *item) {
+-        return painted_delegate && !painted_delegate->shouldRenderItem(item);
++    return renderer->renderItem(renderTarget, viewport, w->windowItem(), mask, deviceRegion, data, [this, w](Item *item) {
++        const bool excluded = painted_delegate && !painted_delegate->shouldRenderItem(item);
++        if (!excluded && item == w->windowItem()->surfaceItem() && painted_screen
++            && qEnvironmentVariableIntValue("KWIN_TEST_MANAGED_WALLPAPER_FIRST_FRAME") == 1) {
++            if (waylandServer()->isScreenLocked() && !w->isLockScreen()) {
++                qWarning().nospace() << "Guest locked desktop surface admitted: " << painted_screen->name();
++            } else if (!waylandServer()->isScreenLocked() && w->isDesktop()) {
++                static QSet<QString> observed;
++                if (!observed.contains(painted_screen->name())) {
++                    observed.insert(painted_screen->name());
++                    qInfo().nospace() << "Guest unlocked desktop surface admitted: " << painted_screen->name();
++                }
++            }
++        }
++        return excluded;
+     }, [this](Item *item) {
+         return painted_delegate && painted_delegate->shouldRenderHole(item);
+     });
 diff --git a/src/wayland/keyboard.cpp b/src/wayland/keyboard.cpp
 index e64fa73..1c1a6f7 100644
 --- a/src/wayland/keyboard.cpp

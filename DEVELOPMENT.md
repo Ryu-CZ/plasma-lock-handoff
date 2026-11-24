@@ -273,7 +273,8 @@ bus qualifies for no grant: lock stays black on both outputs until
 the greeter maps. This launcher cannot establish managed success. Use the
 [display-manager guest modes](STARTUP.md#current-acceptance-matrix) for
 the normal Plasma startup path. Those runs use a virtual backend; the
-ungated run checks input and stacking, not first-frame pixels or latency.
+ungated run disables wallpaper publishing and checks input and stacking,
+not first-frame pixels or latency.
 
 Production still needs a stable binding
 between the shell's screen and the compositor output across replug, and a
