@@ -36,10 +36,10 @@ are tested against the live compositor.
    The [transport proposal](TRANSPORT.md) defines the first milestone:
    an isolated private Wayland endpoint with a SHM fixture and lifecycle
    tests. The fixture and real Plasma publisher now pass on two headless
-   outputs with legacy D-Bus pixel transfer disabled. Next, review how a
-   production session would grant and renew the private connection and
-   bind shell screens to compositor outputs. GPU sharing and unlock
-   remain separate.
+   outputs with legacy D-Bus pixel transfer disabled, including mixed
+   100%/150% scaling. Next, check the transition on the user's display
+   with their usual theme before pursuing production launch integration.
+   GPU sharing and unlock remain separate.
 
 ## Vision check
 

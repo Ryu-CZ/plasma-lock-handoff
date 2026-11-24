@@ -231,8 +231,14 @@ greeter maps: the desktop loses keyboard focus and receives neither key
 event during lock. The mapped greeter is in the above layer and stacks
 above the test desktop window.
 
-Solid-color and image runs each passed all three real-shell scenarios.
-Handoff, unsupported-plugin revocation, and publisher disconnect each
+Solid-color and image runs each passed all four real-shell scenarios.
+The mixed-scale regression reproduced the missing 150% cache before the
+fix. Qt Quick already multiplies the logical grab target by the window's
+device pixel ratio; passing a scaled target applied it twice. With a
+logical target, the 100% and 150% outputs both receive correctly sized
+frames and show the right wallpaper on the first newly rendered locked
+presentation. Desktop keyboard isolation and greeter stacking also pass.
+Handoff, mixed-scale handoff, unsupported-plugin revocation, and publisher disconnect each
 run in their own headless compositor with a fresh home, configuration,
 runtime directory and private bus. Each exits while locked, without
 requesting unlock or entering credentials. The disconnect scenario also

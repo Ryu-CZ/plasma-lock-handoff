@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index e083f77..48f8b91 100644
+index e083f77..3eae180 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -44,12 +44,19 @@
@@ -30,7 +30,21 @@ index e083f77..48f8b91 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -779,6 +787,186 @@ void LockScreenTest::testPrivateWallpaperProducer()
+@@ -214,9 +222,10 @@ void LockScreenTest::initTestCase()
+     QVERIFY(waylandServer()->init(qAppName()));
+ 
+     kwinApp()->start();
+-    Test::setOutputConfig({
+-        Rect(0, 0, 1280, 1024),
+-        Rect(1280, 0, 1280, 1024),
++    const bool mixedScale = qEnvironmentVariable("LOCK_TEST_PRIVATE_SCENARIO") == QStringLiteral("mixed-scale");
++    Test::setOutputConfig(QList<Test::OutputInfo>{
++        {.geometry = Rect(0, 0, 1280, 1024)},
++        {.geometry = Rect(1280, 0, 1280, 1024), .scale = mixedScale ? 1.5 : 1.0},
+     });
+     const auto outputs = workspace()->outputs();
+     QCOMPARE(outputs.count(), 2);
+@@ -779,6 +788,192 @@ void LockScreenTest::testPrivateWallpaperProducer()
      UNLOCK;
  }
  
@@ -49,7 +63,12 @@ index e083f77..48f8b91 100644
 +    QVERIFY(dispatch);
 +
 +    const QByteArray scenario = qgetenv("LOCK_TEST_PRIVATE_SCENARIO");
-+    QVERIFY(scenario == "handoff" || scenario == "revoke" || scenario == "disconnect");
++    QVERIFY(scenario == "handoff" || scenario == "mixed-scale" || scenario == "revoke" || scenario == "disconnect");
++    if (scenario == "mixed-scale") {
++        QCOMPARE(outputs[0]->scale(), 1.0);
++        QCOMPARE(outputs[1]->scale(), 1.5);
++        QCOMPARE(outputs[1]->pixelSize(), QSize(1920, 1536));
++    }
 +
 +    QProcess shell;
 +    const auto restore = qScopeGuard([&] {
@@ -84,7 +103,8 @@ index e083f77..48f8b91 100644
 +        const auto image = scene->cachedLockWallpaper(outputs[index]);
 +        return image.isNull() ? QColor() : image.pixelColor(10, 10);
 +    };
-+    QTRY_VERIFY(framePixel(0).isValid() && framePixel(1).isValid());
++    QTRY_COMPARE(scene->cachedLockWallpaper(outputs[0]).size(), outputs[0]->pixelSize());
++    QTRY_COMPARE(scene->cachedLockWallpaper(outputs[1]).size(), outputs[1]->pixelSize());
 +
 +    const QColor expected[] = {QColor(151, 64, 25), QColor(42, 110, 70)};
 +    const QVariant colors[] = {expected[0].name(), expected[1].name()};
@@ -181,7 +201,7 @@ index e083f77..48f8b91 100644
 +        }
 +        QVERIFY(server->isScreenLocked());
 +    };
-+    if (scenario == "handoff") {
++    if (scenario == "handoff" || scenario == "mixed-scale") {
 +        checkLock(expected[0], expected[1], true);
 +        return;
 +    }

@@ -101,7 +101,7 @@ index 271fe12..42a1e20 100644
 +        return {};
 +    }
 +
-+    return item->grabToImage((QSizeF(size()) * effectiveDevicePixelRatio()).toSize());
++    return item->grabToImage(size());
 +}
 +
  void DesktopView::adaptToScreen()

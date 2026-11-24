@@ -54,7 +54,7 @@ printf '%s\n' '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>'
 
 if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
     # Each scenario exits its own compositor while still locked.
-    for scenario in handoff revoke disconnect; do
+    for scenario in handoff mixed-scale revoke disconnect; do
         echo "Private wallpaper scenario: $scenario"
         session="$tmp/$scenario"
         mkdir -p -m 700 "$session"/{runtime,config,cache,data,state}

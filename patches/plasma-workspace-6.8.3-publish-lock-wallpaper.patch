@@ -55,7 +55,7 @@ index 42a1e20..8c5ebed 100644
  void DesktopView::showEvent(QShowEvent *e)
  {
 @@ -149,6 +176,75 @@ QSharedPointer<QQuickItemGrabResult> DesktopView::grabWallpaperFrame() const
-     return item->grabToImage((QSizeF(size()) * effectiveDevicePixelRatio()).toSize());
+     return item->grabToImage(size());
  }
  
 +static void sendLockWallpaper(const QString &outputName, const QImage &frame)
