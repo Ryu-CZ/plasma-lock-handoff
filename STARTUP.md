@@ -188,6 +188,26 @@ The script uses a temporary home and runtime directory, a virtual
 compositor and a private bus with no service activation. It does not
 start the shell, lock a session, or start systemd units.
 
+## Disposable VM preparation
+
+Extracting signed distro QEMU packages into the local build cache worked
+without installing host packages. QEMU 11.1.3 started with the relocated
+firmware and reported `enabled: true` and `present: true` from QMP
+`query-kvm`. The relocated GTK module is listed by `-display help`.
+[Fedora KDE Live](https://fedoraproject.org/kde/download/) is the first
+guest candidate. Its Fedora 45 release checksum signature was verified;
+verify the ISO against that checksum before boot. Guest Wayland and user
+unit behavior are not yet verified. Record guest versions; a different
+Plasma version can validate the manager/bus prerequisites, not the
+patched 6.8.3 integration.
+
+Upstream already passes a private Wayland socket to the
+[screen greeter](https://github.com/KDE/kscreenlocker/blob/v6.8.3/ksldapp.cpp);
+that launcher owns the greeter process. The
+[managed shell service](https://github.com/KDE/plasma-workspace/blob/v6.8.3/shell/plasma-plasmashell.service.in)
+has no analogous FD delivery. A bounded upstream search found no
+existing wallpaper-only pre-greeter handoff or managed shell grant to reuse.
+
 ## Implementation acceptance tests (not run for this design)
 
 Use a disposable Wayland VM with a real user manager and private session
