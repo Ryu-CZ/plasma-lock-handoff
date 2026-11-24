@@ -196,8 +196,10 @@ visible session or host capture was used for this milestone.
 Apply [Plasma's private publisher patch](patches/plasma-workspace-6.8.3-private-lock-wallpaper.patch)
 after the two earlier Plasma patches, and apply
 [KWin's Plasma integration test patch](patches/kwin-6.8.3-plasma-lock-wallpaper-test.patch)
-after the two earlier KWin patches. Build as above. With the private
-KScreenLocker prefix, run:
+after the two earlier KWin patches. Build as above. Stage the patched image
+wallpaper QML before running either variant: Plasma's default desktop
+may use the image plugin even when the test greeter uses a solid color.
+With the private KScreenLocker prefix, run:
 
 ```sh
 LD_LIBRARY_PATH="$PWD/locker-prefix/lib" \
@@ -206,9 +208,9 @@ LOCK_TEST_PRIVATE=1 \
 bash prototype/test-integration.sh "$PWD/kwin-build/bin" "$PWD/workspace-build/bin/plasmashell"
 ```
 
-For the image variant, set `LOCK_TEST_WALLPAPER_IMAGE` as above and stage
-the patched wallpaper QML in a local data directory (adjust the source path
-to your patched Plasma Workspace checkout):
+Stage the patched wallpaper QML in a local data directory (adjust the
+source path to your patched Plasma Workspace checkout). For the image
+variant, also set `LOCK_TEST_WALLPAPER_IMAGE` as above:
 
 ```sh
 data="$PWD/wallpaper-data"
@@ -233,15 +235,21 @@ greeter maps: the desktop loses keyboard focus and receives neither key
 event during lock. The mapped greeter is in the above layer and stacks
 above the test desktop window.
 
-Solid-color and image runs each passed all four real-shell scenarios.
+Solid-color and image runs each passed all five real-shell scenarios with
+the patched QML staged. The late-grant test waits until both configured
+wallpapers are visible and verifies there is no private cache. It then
+passes the producer FD over an inherited test-only socket without changing
+either view or wallpaper. Both outputs publish and retain their expected
+wallpaper on the first newly rendered locked frame. This exercises
+attachment, not authentication or managed regrant.
 The mixed-scale regression reproduced the missing 150% cache before the
 fix. Qt Quick already multiplies the logical grab target by the window's
 device pixel ratio; passing a scaled target applied it twice. With a
 logical target, the 100% and 150% outputs both receive correctly sized
 frames and show the right wallpaper on the first newly rendered locked
 presentation. Desktop keyboard isolation and greeter stacking also pass.
-Handoff, mixed-scale handoff, unsupported-plugin revocation, and publisher disconnect each
-run in their own headless compositor with a fresh home, configuration,
+Handoff, mixed-scale handoff, late grant, unsupported-plugin revocation,
+and publisher disconnect each run in their own headless compositor with a fresh home, configuration,
 runtime directory and private bus. Each exits while locked, without
 requesting unlock or entering credentials. The disconnect scenario also
 checks replacement and republishing after resize. The existing fixture

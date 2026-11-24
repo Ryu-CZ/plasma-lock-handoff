@@ -28,30 +28,35 @@ index 7c94c19..cabb3bf 100644
                              Qt::Test
                              Qt::Gui
 diff --git a/shell/desktopview.cpp b/shell/desktopview.cpp
-index 8c5ebed..b44c72b 100644
+index bcbb970..5be592a 100644
 --- a/shell/desktopview.cpp
 +++ b/shell/desktopview.cpp
-@@ -66,11 +66,19 @@ DesktopView::DesktopView(Plasma::Corona *corona, QScreen *targetScreen)
+@@ -66,11 +66,18 @@ DesktopView::DesktopView(Plasma::Corona *corona, QScreen *targetScreen)
  
      QObject::connect(corona, &Plasma::Corona::kPackageChanged, this, &DesktopView::coronaPackageChanged);
  
 -    if (KWindowSystem::isPlatformWayland() && qEnvironmentVariableIntValue("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER") == 1) {
 +    auto *wallpaperConnection = LockWallpaperConnection::instance();
-+    if (KWindowSystem::isPlatformWayland() && (wallpaperConnection || qEnvironmentVariableIntValue("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER") == 1)) {
++    if (KWindowSystem::isPlatformWayland() && wallpaperConnection) {
          m_lockWallpaperTimer = new QTimer(this);
          m_lockWallpaperTimer->setSingleShot(true);
          m_lockWallpaperTimer->setInterval(250);
          connect(m_lockWallpaperTimer, &QTimer::timeout, this, &DesktopView::publishLockWallpaper);
-+        if (wallpaperConnection) {
-+            connect(wallpaperConnection, &LockWallpaperConnection::outputChanged, this, [this](const QString &name) {
-+                if (screenToFollow() && screenToFollow()->name() == name) {
-+                    scheduleLockWallpaper();
-+                }
-+            });
-+        }
++        connect(wallpaperConnection, &LockWallpaperConnection::connectionChanged, this, &DesktopView::trackLockWallpaper);
++        connect(wallpaperConnection, &LockWallpaperConnection::outputChanged, this, [this](const QString &name) {
++            if (screenToFollow() && screenToFollow()->name() == name) {
++                scheduleLockWallpaper();
++            }
++        });
          connect(this, &ContainmentView::containmentChanged, this, &DesktopView::trackLockWallpaper);
          connect(this, &DesktopView::screenToFollowChanged, this, &DesktopView::scheduleLockWallpaper);
          connect(this, &DesktopView::geometryChanged, this, &DesktopView::scheduleLockWallpaper);
+@@ -81,4 +88,5 @@ DesktopView::DesktopView(Plasma::Corona *corona, QScreen *targetScreen)
+                 scheduleLockWallpaper();
+             }
+         });
++        trackLockWallpaper();
+     }
 @@ -110,6 +118,8 @@ DesktopView::~DesktopView()
      disconnect(m_wallpaperChangedConnection);
      disconnect(m_wallpaperLoadingConnection);
@@ -76,41 +81,47 @@ index 8c5ebed..b44c72b 100644
              if (auto *config = qobject_cast<QQmlPropertyMap *>(wallpaper->property("configuration").value<QObject *>())) {
                  m_wallpaperConfigConnection = connect(config, &QQmlPropertyMap::valueChanged, this, &DesktopView::scheduleLockWallpaper);
              }
-@@ -212,10 +226,19 @@ void DesktopView::scheduleLockWallpaper()
+@@ -212,10 +226,22 @@ void DesktopView::scheduleLockWallpaper()
      }
  
      m_pendingWallpaperFrame.reset();
--    if (!m_publishedWallpaperOutput.isEmpty()) {
 +    revokeLockWallpaper();
-+    m_lockWallpaperTimer->start();
++    m_lockWallpaperTimer->stop();
++    if (LockWallpaperConnection::instance()->hasConnection()
++        || qEnvironmentVariableIntValue("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER") == 1) {
++        m_lockWallpaperTimer->start();
++    }
 +}
 +
 +void DesktopView::revokeLockWallpaper()
 +{
-+    if (auto *connection = LockWallpaperConnection::instance()) {
-+        if (const auto output = std::exchange(m_privateWallpaperOutput, {})) {
-+            connection->invalidate(*output);
-+        }
-+    } else if (!m_publishedWallpaperOutput.isEmpty()) {
++    if (const auto output = std::exchange(m_privateWallpaperOutput, {})) {
++        LockWallpaperConnection::instance()->invalidate(*output);
++    }
+     if (!m_publishedWallpaperOutput.isEmpty()) {
          sendLockWallpaper(std::exchange(m_publishedWallpaperOutput, {}), QImage());
      }
 -    m_lockWallpaperTimer->start();
  }
  
  void DesktopView::publishLockWallpaper()
-@@ -227,20 +250,37 @@ void DesktopView::publishLockWallpaper()
+@@ -227,20 +253,42 @@ void DesktopView::publishLockWallpaper()
      if (plugin != u"org.kde.color" && plugin != u"org.kde.image") {
          return;
      }
 +    const auto *connection = LockWallpaperConnection::instance();
-+    if (connection && plugin == u"org.kde.image") {
++    const bool usePrivate = connection->hasConnection();
++    if (!usePrivate && qEnvironmentVariableIntValue("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER") != 1) {
++        return;
++    }
++    if (usePrivate && plugin == u"org.kde.image") {
 +        const auto *wallpaper = containment()->property("wallpaperGraphicsObject").value<QObject *>();
 +        if (!wallpaper || !wallpaper->property("lockWallpaperReady").toBool()) {
 +            return;
 +        }
 +    }
-+    const auto output = connection ? connection->output(screenToFollow()->name()) : std::nullopt;
-+    if (connection && !output) {
++    const auto output = usePrivate ? connection->output(screenToFollow()->name()) : std::nullopt;
++    if (usePrivate && !output) {
 +        return;
 +    }
      m_pendingWallpaperFrame = grabWallpaperFrame();
@@ -128,11 +139,12 @@ index 8c5ebed..b44c72b 100644
          if (screenToFollow() && !frame.isNull() && frame.sizeInBytes() <= 40 * 1024 * 1024) {
 -            m_publishedWallpaperOutput = screenToFollow()->name();
 -            sendLockWallpaper(m_publishedWallpaperOutput, frame);
-+            if (auto *connection = LockWallpaperConnection::instance()) {
-+                if (output && connection->output(screenToFollow()->name()) == output && connection->submit(*output, frame)) {
++            auto *connection = LockWallpaperConnection::instance();
++            if (output) {
++                if (connection->output(screenToFollow()->name()) == output && connection->submit(*output, frame)) {
 +                    m_privateWallpaperOutput = output;
 +                }
-+            } else {
++            } else if (!connection->hasConnection() && qEnvironmentVariableIntValue("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER") == 1) {
 +                m_publishedWallpaperOutput = screenToFollow()->name();
 +                sendLockWallpaper(m_publishedWallpaperOutput, frame);
 +            }
@@ -205,10 +217,10 @@ index 0000000..0ae7882
 +</protocol>
 diff --git a/shell/lockwallpaperconnection.cpp b/shell/lockwallpaperconnection.cpp
 new file mode 100644
-index 0000000..10819b9
+index 0000000..9bbbf84
 --- /dev/null
 +++ b/shell/lockwallpaperconnection.cpp
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,299 @@
 +/*
 +    SPDX-License-Identifier: GPL-2.0-or-later
 +*/
@@ -225,6 +237,7 @@ index 0000000..10819b9
 +#include <QTemporaryFile>
 +
 +#include <cerrno>
++#include <cstring>
 +#include <fcntl.h>
 +#include <sys/socket.h>
 +#include <unistd.h>
@@ -253,7 +266,7 @@ index 0000000..10819b9
 +        writer->setEnabled(false);
 +        QObject::connect(reader, &QSocketNotifier::activated, q, [this] {
 +            if (wl_display_dispatch(display) < 0) {
-+                close();
++                connectionLost();
 +            } else {
 +                flush();
 +            }
@@ -265,6 +278,8 @@ index 0000000..10819b9
 +    ~Private()
 +    {
 +        close();
++        delete reader;
++        delete writer;
 +    }
 +
 +    void close()
@@ -286,8 +301,21 @@ index 0000000..10819b9
 +        entries.clear();
 +    }
 +
++    void connectionLost()
++    {
++        close();
++        QMetaObject::invokeMethod(q, [controller = q, epoch = q->m_epoch] {
++            if (controller->m_epoch == epoch) {
++                Q_EMIT controller->connectionChanged();
++            }
++        }, Qt::QueuedConnection);
++    }
++
 +    bool flush()
 +    {
++        if (!display) {
++            return false;
++        }
 +        if (wl_display_flush(display) >= 0) {
 +            writer->setEnabled(false);
 +            return true;
@@ -296,7 +324,7 @@ index 0000000..10819b9
 +            writer->setEnabled(true);
 +            return true;
 +        }
-+        close();
++        connectionLost();
 +        return false;
 +    }
 +
@@ -313,7 +341,7 @@ index 0000000..10819b9
 +        [](void *data, kwin_lock_wallpaper_v1 *, uint32_t token, uint32_t generation, int width, int height, const char *name) {
 +            auto *self = static_cast<Private *>(data);
 +            const QString outputName = QString::fromUtf8(name);
-+            self->entries.insert(token, Entry{outputName, Output{token, generation, 0, QSize(width, height)}});
++            self->entries.insert(token, Entry{outputName, Output{self->q->m_epoch, token, generation, 0, QSize(width, height)}});
 +            Q_EMIT self->q->outputChanged(outputName);
 +        },
 +        [](void *data, kwin_lock_wallpaper_v1 *, uint32_t token) {
@@ -340,11 +368,11 @@ index 0000000..10819b9
 +    };
 +};
 +
-+int LockWallpaperConnection::takeInheritedFd()
++int LockWallpaperConnection::takeInheritedFd(const char *variable)
 +{
 +    bool ok = false;
-+    const int fd = qEnvironmentVariableIntValue("PLASMA_PRIVATE_LOCK_WALLPAPER_FD", &ok);
-+    qunsetenv("PLASMA_PRIVATE_LOCK_WALLPAPER_FD");
++    const int fd = qEnvironmentVariableIntValue(variable, &ok);
++    qunsetenv(variable);
 +    if (!ok || fd < 3) {
 +        return -1;
 +    }
@@ -362,8 +390,9 @@ index 0000000..10819b9
 +
 +void LockWallpaperConnection::initialize(int fd)
 +{
++    s_connection = new LockWallpaperConnection;
 +    if (fd >= 0) {
-+        s_connection = new LockWallpaperConnection(fd);
++        s_connection->setConnectionFd(fd);
 +    }
 +}
 +
@@ -372,16 +401,69 @@ index 0000000..10819b9
 +    return s_connection;
 +}
 +
-+LockWallpaperConnection::LockWallpaperConnection(int fd)
++LockWallpaperConnection::LockWallpaperConnection()
 +    : QObject(QCoreApplication::instance())
-+    , d(std::make_unique<Private>(this, fd))
 +{
++}
++
++void LockWallpaperConnection::setConnectionFd(int fd)
++{
++    ++m_epoch;
++    d.reset();
++    if (fd >= 0) {
++        d = std::make_unique<Private>(this, fd);
++    }
++    Q_EMIT connectionChanged();
++}
++
++bool LockWallpaperConnection::hasConnection() const
++{
++    return d && d->display;
++}
++
++void LockWallpaperConnection::receiveTestConnection(int socket)
++{
++    auto *notifier = new QSocketNotifier(socket, QSocketNotifier::Read, this);
++    const auto closeSocket = connect(notifier, &QObject::destroyed, this, [socket] { ::close(socket); });
++    connect(notifier, &QSocketNotifier::activated, this, [this, notifier, socket, closeSocket] {
++        // One-shot fixture channel. The actual producer connection arrives here, not at exec.
++        char byte;
++        iovec payload{&byte, sizeof(byte)};
++        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
++        msghdr message{};
++        message.msg_iov = &payload;
++        message.msg_iovlen = 1;
++        message.msg_control = control;
++        message.msg_controllen = sizeof(control);
++        const auto received = recvmsg(socket, &message, MSG_CMSG_CLOEXEC);
++        notifier->setEnabled(false);
++        notifier->deleteLater();
++        disconnect(closeSocket);
++        ::close(socket);
++        const auto *header = CMSG_FIRSTHDR(&message);
++        if (received < 0 || !header || header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS) {
++            return;
++        }
++        const size_t count = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++        for (size_t i = 0; i < count; ++i) {
++            int fd;
++            std::memcpy(&fd, CMSG_DATA(header) + i * sizeof(fd), sizeof(fd));
++            if (count == 1 && received == 1 && !(message.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) {
++                setConnectionFd(fd);
++            } else {
++                ::close(fd);
++            }
++        }
++    });
 +}
 +
 +LockWallpaperConnection::~LockWallpaperConnection() = default;
 +
 +std::optional<LockWallpaperConnection::Output> LockWallpaperConnection::output(const QString &name) const
 +{
++    if (!hasConnection()) {
++        return std::nullopt;
++    }
 +    std::optional<Output> result;
 +    for (const auto &entry : d->entries) {
 +        if (entry.name == name) {
@@ -396,12 +478,15 @@ index 0000000..10819b9
 +
 +void LockWallpaperConnection::invalidate(const Output &output)
 +{
++    if (!hasConnection()) {
++        return;
++    }
 +    auto it = d->entries.find(output.token);
 +    if (it == d->entries.end() || it->output != output) {
 +        return;
 +    }
 +    if (output.revision == UINT32_MAX) {
-+        d->close(); // Do not wrap into an older revision.
++        d->connectionLost(); // Do not wrap into an older revision.
 +        return;
 +    }
 +    kwin_lock_wallpaper_v1_invalidate(d->producer, output.token, output.generation, ++it->output.revision);
@@ -410,6 +495,9 @@ index 0000000..10819b9
 +
 +bool LockWallpaperConnection::submit(const Output &output, const QImage &image)
 +{
++    if (!hasConnection()) {
++        return false;
++    }
 +    const auto it = d->entries.constFind(output.token);
 +    if (it == d->entries.cend() || it->output != output || !d->shm || image.isNull()
 +        || image.size() != output.size || image.format() != QImage::Format_RGB32
@@ -434,10 +522,10 @@ index 0000000..10819b9
 +}
 diff --git a/shell/lockwallpaperconnection.h b/shell/lockwallpaperconnection.h
 new file mode 100644
-index 0000000..bb01266
+index 0000000..d53538f
 --- /dev/null
 +++ b/shell/lockwallpaperconnection.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,50 @@
 +/*
 +    SPDX-License-Identifier: GPL-2.0-or-later
 +*/
@@ -458,6 +546,7 @@ index 0000000..bb01266
 +    Q_OBJECT
 +public:
 +    struct Output {
++        uint64_t epoch;
 +        uint32_t token;
 +        uint32_t generation;
 +        uint32_t revision;
@@ -465,25 +554,30 @@ index 0000000..bb01266
 +        bool operator==(const Output &) const = default;
 +    };
 +
-+    static int takeInheritedFd();
++    static int takeInheritedFd(const char *variable);
 +    static void initialize(int fd);
 +    static LockWallpaperConnection *instance();
 +    ~LockWallpaperConnection() override;
 +
++    void setConnectionFd(int fd);
++    void receiveTestConnection(int socket);
++    bool hasConnection() const;
 +    std::optional<Output> output(const QString &name) const;
 +    void invalidate(const Output &output);
 +    bool submit(const Output &output, const QImage &image);
 +
 +Q_SIGNALS:
++    void connectionChanged();
 +    void outputChanged(const QString &name);
 +
 +private:
-+    explicit LockWallpaperConnection(int fd);
++    LockWallpaperConnection();
 +    class Private;
-+    const std::unique_ptr<Private> d;
++    std::unique_ptr<Private> d;
++    uint64_t m_epoch = 0;
 +};
 diff --git a/shell/main.cpp b/shell/main.cpp
-index d756dab..192678c 100644
+index d756dab..e5ac5fd 100644
 --- a/shell/main.cpp
 +++ b/shell/main.cpp
 @@ -8,6 +8,7 @@
@@ -494,13 +588,17 @@ index d756dab..192678c 100644
  #include "shellcorona.h"
  #include "softwarerendernotifier.h"
  #ifdef WITH_KUSERFEEDBACKCORE
-@@ -103,7 +104,9 @@ int main(int argc, char *argv[])
+@@ -103,7 +104,13 @@ int main(int argc, char *argv[])
      // The gains are minimal, disable until it's fixed.
      QCoreApplication::setAttribute(Qt::AA_DisableShaderDiskCache);
  
-+    const int wallpaperFd = LockWallpaperConnection::takeInheritedFd();
++    const int wallpaperFd = LockWallpaperConnection::takeInheritedFd("PLASMA_PRIVATE_LOCK_WALLPAPER_FD");
++    const int testGrantSocket = LockWallpaperConnection::takeInheritedFd("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET");
      QApplication app(argc, argv);
 +    LockWallpaperConnection::initialize(wallpaperFd);
++    if (testGrantSocket >= 0) {
++        LockWallpaperConnection::instance()->receiveTestConnection(testGrantSocket);
++    }
  
      qunsetenv("QT_WAYLAND_DISABLE_FIXED_POSITIONS");
      qputenv("QT_WAYLAND_RECONNECT", "1");

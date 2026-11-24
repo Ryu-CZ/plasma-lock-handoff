@@ -225,7 +225,14 @@ that launcher owns the greeter process. The
 has no analogous FD delivery. A bounded upstream search found no
 existing wallpaper-only pre-greeter handoff or managed shell grant to reuse.
 
-## Implementation acceptance tests (not run for this design)
+## Implementation acceptance tests
+
+The late-grant row passes with a test-only FD delivery channel in the
+isolated 6.8.3 build (solid color and image, both ending locked).
+The controller exists before the views, notifies them of connection changes
+and tags output records with the local grant epoch. The test does not
+exercise the proposed D-Bus authorization, manager watchers or renewal.
+The remaining implementation acceptance tests have not run.
 
 Use a disposable Wayland VM with a real user manager and private session
 bus for the unit tests below. Instrument grant epochs, credential and

@@ -1,13 +1,15 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index e083f77..3eae180 100644
+index e083f77..5bc6b64 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
-@@ -44,12 +44,19 @@
+@@ -44,12 +44,23 @@
  #include <KGlobalAccel>
  
  #include <QAction>
 +#include <QDBusConnection>
++#include <QDBusConnectionInterface>
 +#include <QDBusMessage>
++#include <QDBusReply>
  #include <QDir>
 +#include <QProcess>
 +#include <QTemporaryDir>
@@ -16,13 +18,15 @@ index e083f77..3eae180 100644
  #include <QSignalSpy>
  #include <QSocketNotifier>
  
++#include <cstring>
 +#include <fcntl.h>
++#include <sys/socket.h>
  #include <linux/input.h>
 +#include <unistd.h>
  
  Q_DECLARE_METATYPE(Qt::Orientation)
  
-@@ -67,6 +74,7 @@ private Q_SLOTS:
+@@ -67,6 +78,7 @@ private Q_SLOTS:
      void testWallpaperHandoff();
      void testWallpaperInvalidatedOnResize();
      void testPrivateWallpaperProducer();
@@ -30,7 +34,7 @@ index e083f77..3eae180 100644
      void testPointer();
      void testPointerButton();
      void testPointerAxis();
-@@ -214,9 +222,10 @@ void LockScreenTest::initTestCase()
+@@ -214,9 +226,10 @@ void LockScreenTest::initTestCase()
      QVERIFY(waylandServer()->init(qAppName()));
  
      kwinApp()->start();
@@ -44,7 +48,7 @@ index e083f77..3eae180 100644
      });
      const auto outputs = workspace()->outputs();
      QCOMPARE(outputs.count(), 2);
-@@ -779,6 +788,192 @@ void LockScreenTest::testPrivateWallpaperProducer()
+@@ -779,6 +792,238 @@ void LockScreenTest::testPrivateWallpaperProducer()
      UNLOCK;
  }
  
@@ -63,7 +67,8 @@ index e083f77..3eae180 100644
 +    QVERIFY(dispatch);
 +
 +    const QByteArray scenario = qgetenv("LOCK_TEST_PRIVATE_SCENARIO");
-+    QVERIFY(scenario == "handoff" || scenario == "mixed-scale" || scenario == "revoke" || scenario == "disconnect");
++    const bool lateGrant = scenario == "late-grant";
++    QVERIFY(lateGrant || scenario == "handoff" || scenario == "mixed-scale" || scenario == "revoke" || scenario == "disconnect");
 +    if (scenario == "mixed-scale") {
 +        QCOMPARE(outputs[0]->scale(), 1.0);
 +        QCOMPARE(outputs[1]->scale(), 1.5);
@@ -79,14 +84,28 @@ index e083f77..3eae180 100644
 +            shell.waitForFinished();
 +        }
 +    });
-+    const int fd = server->createLockWallpaperConnection(scene);
++    int grantSockets[] = {-1, -1};
++    auto closeGrantSockets = qScopeGuard([&] {
++        for (int socket : grantSockets) {
++            if (socket >= 0) {
++                close(socket);
++            }
++        }
++    });
++    if (lateGrant) {
++        QVERIFY(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, grantSockets) == 0);
++    }
++    const int fd = lateGrant ? grantSockets[1] : server->createLockWallpaperConnection(scene);
 +    QVERIFY(fd >= 0);
 +    auto env = QProcessEnvironment::systemEnvironment();
 +    env.remove(QStringLiteral("PLASMA_EXPERIMENTAL_LOCK_WALLPAPER"));
 +    env.remove(QStringLiteral("WAYLAND_SOCKET"));
 +    env.insert(QStringLiteral("WAYLAND_DISPLAY"), server->socketName());
 +    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
-+    env.insert(QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"), QString::number(fd));
++    env.remove(QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"));
++    env.remove(QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET"));
++    env.insert(lateGrant ? QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET") : QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"),
++               QString::number(fd));
 +    shell.setProcessEnvironment(env);
 +    shell.setChildProcessModifier([&shell, fd] {
 +        if (fcntl(fd, F_SETFD, 0) < 0) {
@@ -97,14 +116,22 @@ index e083f77..3eae180 100644
 +    shell.start(shellPath, {QStringLiteral("--no-respawn")});
 +    const bool started = shell.waitForStarted();
 +    close(fd);
++    grantSockets[1] = -1;
 +    QVERIFY2(started, qPrintable(shell.errorString()));
 +
 +    auto framePixel = [&](int index) {
 +        const auto image = scene->cachedLockWallpaper(outputs[index]);
 +        return image.isNull() ? QColor() : image.pixelColor(10, 10);
 +    };
-+    QTRY_COMPARE(scene->cachedLockWallpaper(outputs[0]).size(), outputs[0]->pixelSize());
-+    QTRY_COMPARE(scene->cachedLockWallpaper(outputs[1]).size(), outputs[1]->pixelSize());
++    if (lateGrant) {
++        QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
++        QTRY_VERIFY(bus->isServiceRegistered(QStringLiteral("org.kde.plasmashell")).value());
++        QTRY_VERIFY(outputPixel(outputs[0]) != QColor(Qt::black));
++        QTRY_VERIFY(outputPixel(outputs[1]) != QColor(Qt::black));
++    } else {
++        QTRY_COMPARE(scene->cachedLockWallpaper(outputs[0]).size(), outputs[0]->pixelSize());
++        QTRY_COMPARE(scene->cachedLockWallpaper(outputs[1]).size(), outputs[1]->pixelSize());
++    }
 +
 +    const QColor expected[] = {QColor(151, 64, 25), QColor(42, 110, 70)};
 +    const QVariant colors[] = {expected[0].name(), expected[1].name()};
@@ -129,6 +156,29 @@ index e083f77..3eae180 100644
 +            config = {{QStringLiteral("Image"), QUrl::fromLocalFile(path).toString()}, {QStringLiteral("FillMode"), 2}};
 +        }
 +        QVERIFY(setWallpaper(plugin, config, i));
++    }
++    if (lateGrant) {
++        QTRY_COMPARE(outputPixel(outputs[0]), expected[0]);
++        QTRY_COMPARE(outputPixel(outputs[1]), expected[1]);
++        QVERIFY(!framePixel(0).isValid());
++        QVERIFY(!framePixel(1).isValid());
++        const int endpoint = server->createLockWallpaperConnection(scene);
++        QVERIFY(endpoint >= 0);
++        const auto closeEndpoint = qScopeGuard([&] { close(endpoint); });
++        char ready = 1;
++        iovec payload{&ready, sizeof(ready)};
++        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(endpoint))]{};
++        msghdr message{};
++        message.msg_iov = &payload;
++        message.msg_iovlen = 1;
++        message.msg_control = control;
++        message.msg_controllen = sizeof(control);
++        auto *header = CMSG_FIRSTHDR(&message);
++        header->cmsg_level = SOL_SOCKET;
++        header->cmsg_type = SCM_RIGHTS;
++        header->cmsg_len = CMSG_LEN(sizeof(endpoint));
++        std::memcpy(CMSG_DATA(header), &endpoint, sizeof(endpoint));
++        QCOMPARE(sendmsg(grantSockets[0], &message, MSG_NOSIGNAL), 1);
 +    }
 +    QTRY_COMPARE(framePixel(0), expected[0]);
 +    QTRY_COMPARE(framePixel(1), expected[1]);
@@ -201,7 +251,7 @@ index e083f77..3eae180 100644
 +        }
 +        QVERIFY(server->isScreenLocked());
 +    };
-+    if (scenario == "handoff" || scenario == "mixed-scale") {
++    if (lateGrant || scenario == "handoff" || scenario == "mixed-scale") {
 +        checkLock(expected[0], expected[1], true);
 +        return;
 +    }
