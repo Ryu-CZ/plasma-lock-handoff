@@ -47,9 +47,14 @@ This scope does not solve durable output IDs or resubmission after lock.
   its normal startup. None of that currently implements production
   renewal.
 
-## Proposed grant
+## Superseded FD-over-D-Bus proposal
 
-Use **session D-Bus for a control-plane FD reply only**; wallpaper and
+**Do not implement this FD delivery path.** The monitor probe below
+confirmed that a same-UID monitor can receive the descriptor under both
+tested session bus configurations. The proposal remains here to document
+the identity and lifecycle checks a replacement design still needs.
+
+The proposal used **session D-Bus for a control-plane FD reply only**; wallpaper and
 output events stay on private Wayland SHM. No D-Bus pixel method in
 production. Keep the legacy and private producer paths mutually exclusive.
 
@@ -247,6 +252,24 @@ sender matters, not to impersonate either Qt bus identity. The isolated
 `prototype/probe-grant-callback.cpp` confirmed CLOEXEC FD delivery and
 rejection of a wrong sender, wrong request and replay. It does not
 exercise the manager watchers, revalidation or cache revocation.
+
+### Descriptor confidentiality result
+
+`bash prototype/probe-grant-monitor.sh` uses a synthetic socket and
+two private buses. On dbus-daemon 1.16.4 and dbus-broker 37, a same-UID
+`BecomeMonitor` connection received a Unix descriptor on all four
+unicast callback messages (systemd busctl 262.2). The intended receiver
+still checked the caller and request. This is descriptor receipt, not
+just header visibility: sd-bus resolves the wire index to the monitor's
+received FD before printing it. No real wallpaper endpoint or host bus
+was used. The runtime probe exercised callbacks, not method replies;
+neither form is a suitable basis for assuming descriptor confidentiality.
+
+Next, evaluate whether KWin can authorize the shell's **existing**
+Wayland client using trusted process and invocation identity, keep the
+producer global private, and check authority again at bind and every
+request. This would keep the capability off D-Bus. Do not expose the
+producer or change cache/input policy while evaluating the alternative.
 
 ## Implementation acceptance tests
 
