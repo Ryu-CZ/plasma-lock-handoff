@@ -43,6 +43,13 @@ disappear without a black flash, and got the password prompt on the
 first click. The test used the stock Next wallpaper intentionally. The
 other custom-theme output and native display timing were not verified.
 
+**Repeat at `705c718`: passed (windowed custom theme).** The user saw no
+black flash or visible handoff and reported the prompt appeared on the
+first click. Preflight passed 7 checks, both windowed outputs cached the
+Next wallpaper, and the nested locker loaded the staged `LockScreenUi.qml`.
+This still uses the legacy test publisher and does not verify native
+display timing.
+
 To stage the local Plasma shell package in the disposable data directory,
 add this environment variable
 to the command above (use `set build_root "$HOME/.cache/plasma-handoff-6.8.3"`
