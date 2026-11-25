@@ -1,4 +1,15 @@
-# Windowed lock handoff check
+# Lock handoff visual checks
+
+## Main-session check
+
+**Result: passed for the user's machine.** The patched 6.8.3 build
+(`705c718` code) was enabled with per-user systemd drop-ins, leaving
+stock packages in place. After logout and login, the wrapper, KWin
+and Plasma Shell were confirmed running from the per-user prefix.
+The user tried the lock and reported it worked. This is a practical
+check on that setup, not frame-by-frame measurement or a compatibility claim.
+
+## Windowed check
 
 **Result: passed (windowed Breeze review).** With build `f01bffe` on a
 Plasma Wayland host and the Breeze/Next image, the user saw the nested
