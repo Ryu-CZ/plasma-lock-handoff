@@ -61,8 +61,9 @@ On top of the readback patch, apply
 Apply the [KWin patch](patches/kwin-6.8.3-lock-wallpaper.patch) to KWin tag
 `v6.8.3` (`3e528155`), then apply the
 [KWin private transport patch](patches/kwin-6.8.3-private-lock-wallpaper.patch).
-Build both from source; do not install either into your
-running session.
+Build both from source and test them in isolation. For the tested
+per-user opt-in on a matching Plasma Wayland installation, see
+[INSTALL.md](INSTALL.md).
 
 ```sh
 cmake --build workspace-build --target plasmashell
