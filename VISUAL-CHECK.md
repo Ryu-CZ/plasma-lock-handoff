@@ -9,6 +9,46 @@ and Plasma Shell were confirmed running from the per-user prefix.
 The user tried the lock and reported it worked. This is a practical
 check on that setup, not frame-by-frame measurement or a compatibility claim.
 
+**2026-11-26: open regression report.** After Qt went from 6.12.0 to 6.12.1
+(CachyOS rebuilds installed 2026-11-25 and 2026-11-26), the user saw a
+very short whole-screen black or dim when locking. It is not the switch
+to the separate lock image: that only darkens the left 40%. The installed
+`plasmashell` had been built against 6.12.0 and uses Qt private API. The
+running KWin was the combined
+[login-handoff test build](../plasma-login-handoff/physical/README.md),
+already built against 6.12.1.
+
+All patched binaries were rebuilt against Qt 6.12.1 from source trees
+verified against the documented patch stacks. Both private-runner
+variants (solid color and Next image) passed all seven scenarios. They
+were installed into both per-user prefixes with
+`*.bak-20261126-pre-qt6121-rebuild` backups. **Result: passed.** After
+logging in at 20:10, the running KWin and `plasmashell` matched the new
+builds byte for byte. The user reported that lock and unlock looked good.
+This was not a frame-by-frame measurement. Because the suspected grant
+race depends on timing at login, one good session does not rule it out.
+
+**2026-11-26: identity fixes installed, pending relogin.** The subscribe
+and publish recovery fixes (see the [acceptance matrix](STARTUP.md#current-acceptance-matrix))
+were installed into both prefixes with `*.bak-20261126-pre-identity-fix`
+backups. After the next login, check the `Lock wallpaper identity`
+journal lines described in [INSTALL.md](INSTALL.md), then lock.
+
+**Login at 20:29:50: grant OK; dim on the first lock and unlock only.**
+Both grants were logged by 20:29:53. The first greeter started at
+20:29:58.28, about 0.3 s after PowerDevil reported "Started" following
+a 4.5 s DDC/CI probe of the external monitor. The first unlock came at
+about 20:30:03. Later locks (20:30:19, 20:30:32) looked fine. Suspects:
+PowerDevil's startup brightness write over DDC/CI, or a lock before
+Plasma's first wallpaper submission, which is not logged.
+**Delayed-lock test: passed, no dim.** In the session that logged in at
+20:34:36, both grants came by 20:34:38.5 and PowerDevil started at
+20:34:43.5. The first lock was at 20:36:04 and the unlock at about
+20:36:08, and the user saw no dim on either. The dim is therefore a
+startup-window effect, not a first-lock effect. Which startup activity
+causes it (PowerDevil's brightness write, or the first wallpaper
+submission arriving late) has not been separated.
+
 ## Windowed check
 
 **Result: passed (windowed Breeze review).** With build `f01bffe` on a
