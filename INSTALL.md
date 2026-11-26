@@ -81,6 +81,14 @@ for unit in plasma-kwin_wayland.service plasma-plasmashell.service; do
 done
 ```
 
+A few seconds after login, both processes should log a grant. A
+`revoked` line with no later `granted` means locking falls back to black:
+
+```bash
+journalctl --user -b -u plasma-kwin_wayland -u plasma-plasmashell -o short-monotonic \
+    | grep -E 'Lock wallpaper identity|systemd Subscribe failed|Cannot watch systemd'
+```
+
 Lock once with **Meta+L**. For a supported static image or solid color,
 look for the wallpaper staying visible as desktop windows disappear and
 check that the prompt appears on the first click. If no valid wallpaper

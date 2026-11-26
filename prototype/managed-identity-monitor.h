@@ -36,10 +36,17 @@ private Q_SLOTS:
     void unitChanged(const QDBusMessage &message);
 
 private:
+    struct Subscription {
+        QString hooked; // Owner whose PropertiesChanged hook is connected.
+        QString confirmed; // Owner whose Subscribe call has succeeded.
+        uint64_t serial = 0;
+        bool pending = false;
+    };
+
     void request();
     void invalidate();
     void accept(Snapshot snapshot);
-    void subscribe(QDBusConnection &bus, QString &subscribedOwner, const std::string &owner);
+    void subscribe(QDBusConnection &bus, Subscription &subscription, const std::string &owner);
     void clear();
 
     QString m_address;
@@ -50,8 +57,8 @@ private:
     QFutureWatcher<std::optional<Snapshot>> m_worker;
     std::optional<Snapshot> m_active;
     std::vector<std::unique_ptr<QSocketNotifier>> m_pids;
-    QString m_subscribedUser;
-    QString m_subscribedSystem;
+    Subscription m_subscribedUser;
+    Subscription m_subscribedSystem;
     std::chrono::steady_clock::time_point m_requestedAt;
     uint64_t m_epoch = 0;
     uint64_t m_requestEpoch = 0;

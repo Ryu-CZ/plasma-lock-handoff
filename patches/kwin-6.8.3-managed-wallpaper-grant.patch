@@ -201,16 +201,17 @@ index 159df24..3c04f7c 100644
 
 diff --git a/src/managed-identity-monitor.cpp b/src/managed-identity-monitor.cpp
 new file mode 100644
-index 0000000..6c83561
+index 0000000..ea5b903
 --- /dev/null
 +++ b/src/managed-identity-monitor.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,267 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#include "managed-identity-monitor.h"
 +
 +#include <QDBusArgument>
 +#include <QDBusPendingCallWatcher>
 +#include <QDBusServiceWatcher>
++#include <QLoggingCategory>
 +#include <QSocketNotifier>
 +#include <QtConcurrentRun>
 +
@@ -220,6 +221,8 @@ index 0000000..6c83561
 +{
 +namespace
 +{
++Q_LOGGING_CATEGORY(lcIdentity, "org.kde.lockwallpaper.identity", QtInfoMsg)
++
 +constexpr auto systemBus = "unix:path=/run/dbus/system_bus_socket";
 +constexpr auto manager = "org.freedesktop.systemd1";
 +constexpr auto userConnection = "wallpaper-identity-user";
@@ -332,6 +335,7 @@ index 0000000..6c83561
 +    m_pids.clear();
 +    m_expiry.stop();
 +    if (m_active) {
++        qCInfo(lcIdentity) << "Lock wallpaper identity revoked";
 +        m_active.reset();
 +        Q_EMIT identityChanged();
 +    }
@@ -391,31 +395,48 @@ index 0000000..6c83561
 +    }
 +}
 +
-+void Monitor::subscribe(QDBusConnection &bus, QString &subscribedOwner, const std::string &owner)
++void Monitor::subscribe(QDBusConnection &bus, Subscription &subscription, const std::string &owner)
 +{
 +    const auto name = QString::fromStdString(owner);
-+    if (subscribedOwner == name) {
++    if (subscription.confirmed == name || (subscription.pending && subscription.hooked == name)) {
 +        return;
 +    }
-+    if (!subscribedOwner.isEmpty()) {
-+        bus.disconnect(subscribedOwner, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
++    subscription.confirmed.clear();
++    if (!subscription.hooked.isEmpty() && subscription.hooked != name) {
++        bus.disconnect(subscription.hooked, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
 +                       this, SLOT(unitChanged(QDBusMessage)));
-+        subscribedOwner.clear();
++        subscription.hooked.clear();
 +    }
-+    if (!bus.connect(name, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
-+                     this, SLOT(unitChanged(QDBusMessage)))) {
-+        return;
++    // Keep the hook across failed or superseded Subscribe calls: QtDBus
++    // rejects connecting the same hook again, which would block every retry.
++    if (subscription.hooked.isEmpty()) {
++        if (!bus.connect(name, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
++                         this, SLOT(unitChanged(QDBusMessage)))) {
++            qCWarning(lcIdentity) << "Cannot watch systemd unit changes from" << name;
++            return;
++        }
++        subscription.hooked = name;
 +    }
 +    auto call = QDBusMessage::createMethodCall(name, u"/org/freedesktop/systemd1"_s,
 +                                                u"org.freedesktop.systemd1.Manager"_s, u"Subscribe"_s);
++    subscription.pending = true;
 +    auto *watch = new QDBusPendingCallWatcher(bus.asyncCall(call, 1000), this);
-+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, &subscribedOwner, name, epoch = m_epoch] {
++    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, &subscription, name, serial = ++subscription.serial] {
 +        const auto reply = watch->reply();
 +        watch->deleteLater();
-+        if (epoch == m_epoch && (reply.type() == QDBusMessage::ReplyMessage
-+            || reply.errorName() == u"org.freedesktop.systemd1.AlreadySubscribed"_s)) {
-+            subscribedOwner = name;
++        if (serial != subscription.serial || subscription.hooked != name) {
++            return; // Superseded by a later call or an owner change.
 +        }
++        subscription.pending = false;
++        if (reply.type() != QDBusMessage::ReplyMessage
++            && reply.errorName() != u"org.freedesktop.systemd1.AlreadySubscribed"_s) {
++            qCWarning(lcIdentity) << "systemd Subscribe failed on" << name << reply.errorName();
++            return; // The next accepted snapshot sends Subscribe again.
++        }
++        subscription.confirmed = name;
++        // A lookup already running may predate the subscription and miss a
++        // unit change. Discard it; the next retry can authorize.
++        invalidate();
 +    });
 +}
 +
@@ -429,8 +450,8 @@ index 0000000..6c83561
 +        return;
 +    }
 +    invalidate();
-+    if (m_subscribedUser != QString::fromStdString(snapshot.userManager.owner)
-+        || m_subscribedSystem != QString::fromStdString(snapshot.systemManager.owner)) {
++    if (m_subscribedUser.confirmed != QString::fromStdString(snapshot.userManager.owner)
++        || m_subscribedSystem.confirmed != QString::fromStdString(snapshot.systemManager.owner)) {
 +        subscribe(m_user, m_subscribedUser, snapshot.userManager.owner);
 +        subscribe(m_system, m_subscribedSystem, snapshot.systemManager.owner);
 +        // Never authorize from the snapshot used to start the subscription.
@@ -447,15 +468,16 @@ index 0000000..6c83561
 +    }
 +    m_active = std::move(snapshot);
 +    m_expiry.start();
++    qCInfo(lcIdentity) << "Lock wallpaper identity granted to shell" << m_active->shell.process.pid;
 +    Q_EMIT identityChanged();
 +}
 +}
 diff --git a/src/managed-identity-monitor.h b/src/managed-identity-monitor.h
 new file mode 100644
-index 0000000..05ec386
+index 0000000..4c6574e
 --- /dev/null
 +++ b/src/managed-identity-monitor.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +
@@ -494,10 +516,17 @@ index 0000000..05ec386
 +    void unitChanged(const QDBusMessage &message);
 +
 +private:
++    struct Subscription {
++        QString hooked; // Owner whose PropertiesChanged hook is connected.
++        QString confirmed; // Owner whose Subscribe call has succeeded.
++        uint64_t serial = 0;
++        bool pending = false;
++    };
++
 +    void request();
 +    void invalidate();
 +    void accept(Snapshot snapshot);
-+    void subscribe(QDBusConnection &bus, QString &subscribedOwner, const std::string &owner);
++    void subscribe(QDBusConnection &bus, Subscription &subscription, const std::string &owner);
 +    void clear();
 +
 +    QString m_address;
@@ -508,8 +537,8 @@ index 0000000..05ec386
 +    QFutureWatcher<std::optional<Snapshot>> m_worker;
 +    std::optional<Snapshot> m_active;
 +    std::vector<std::unique_ptr<QSocketNotifier>> m_pids;
-+    QString m_subscribedUser;
-+    QString m_subscribedSystem;
++    Subscription m_subscribedUser;
++    Subscription m_subscribedSystem;
 +    std::chrono::steady_clock::time_point m_requestedAt;
 +    uint64_t m_epoch = 0;
 +    uint64_t m_requestEpoch = 0;
@@ -880,10 +909,10 @@ index 0ae7882..ccc263a 100644
        <arg name="token" type="uint"/>
        <arg name="generation" type="uint"/>
 diff --git a/src/wayland_server.cpp b/src/wayland_server.cpp
-index 00b8714..3264377 100644
+index 00b8714..226b81e 100644
 --- a/src/wayland_server.cpp
 +++ b/src/wayland_server.cpp
-@@ -23,6 +23,11 @@
+@@ -23,6 +23,12 @@
  #include "layershellv1integration.h"
  #include "layershellv1window.h"
  #include "lockwallpaperproducer.h"
@@ -891,11 +920,12 @@ index 00b8714..3264377 100644
 +#include "managed-identity-monitor.h"
 +#include "effect/effecthandler.h"
 +#include <QDBusConnection>
++#include <QTimer>
 +#endif
  #include "main.h"
  #include "scene/workspacescene.h"
  #include "options.h"
-@@ -193,10 +198,70 @@ WaylandServer::WaylandServer(QObject *parent)
+@@ -193,10 +199,77 @@ WaylandServer::WaylandServer(QObject *parent)
      , m_display(new KWinDisplay(this))
  {
      m_display->setDefaultMaxBufferSize(defaultMaxBufferSize());
@@ -912,7 +942,13 @@ index 00b8714..3264377 100644
 +            QSet<ClientConnection *> untracked;
 +        };
 +        const auto clients = std::make_shared<Clients>();
-+        const auto reconsider = [this, clients] {
++        // Identity and client events are the only other triggers, so retry a
++        // publication that failed while the scene was missing or retired
++        // globals were not yet collectable.
++        auto *retry = new QTimer(this);
++        retry->setSingleShot(true);
++        retry->setInterval(1000);
++        const auto reconsider = [this, clients, retry] {
 +            if (!m_wallpaperIdentity) {
 +                return;
 +            }
@@ -934,11 +970,12 @@ index 00b8714..3264377 100644
 +            }
 +            if (!owner || !isLockWallpaperProducer(owner)) {
 +                retireLockWallpaperProducer();
-+                if (owner && effects && effects->scene()) {
-+                    publishLockWallpaperProducer(effects->scene(), owner);
++                if (owner && !(effects && effects->scene() && publishLockWallpaperProducer(effects->scene(), owner))) {
++                    retry->start();
 +                }
 +            }
 +        };
++        connect(retry, &QTimer::timeout, this, reconsider);
 +        connect(m_wallpaperIdentity, &ManagedIdentity::Monitor::identityChanged, this, reconsider);
 +        connect(m_display, &Display::clientConnected, this, [this, clients, reconsider](ClientConnection *client) {
 +            auto process = ManagedIdentity::Process::fromUnixSocket(wl_client_get_fd(client->client()));
@@ -966,7 +1003,7 @@ index 00b8714..3264377 100644
      m_lockWallpaperProducer.reset();
      // Delete the outputs while m_display is still alive.
      qDeleteAll(m_waylandOutputs);
-@@ -618,6 +683,11 @@ void WaylandServer::initWorkspace()
+@@ -618,6 +691,11 @@ void WaylandServer::initWorkspace()
      connect(GpuManager::self(), &GpuManager::renderDeviceRemoved, this, &WaylandServer::updateSyncobjSupport);
      connect(Compositor::self(), &Compositor::primaryGpuChanged, this, &WaylandServer::updateSyncobjSupport);
 

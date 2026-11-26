@@ -4,6 +4,7 @@
 #include <QDBusArgument>
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
+#include <QLoggingCategory>
 #include <QSocketNotifier>
 #include <QtConcurrentRun>
 
@@ -13,6 +14,8 @@ namespace ManagedIdentity
 {
 namespace
 {
+Q_LOGGING_CATEGORY(lcIdentity, "org.kde.lockwallpaper.identity", QtInfoMsg)
+
 constexpr auto systemBus = "unix:path=/run/dbus/system_bus_socket";
 constexpr auto manager = "org.freedesktop.systemd1";
 constexpr auto userConnection = "wallpaper-identity-user";
@@ -125,6 +128,7 @@ void Monitor::clear()
     m_pids.clear();
     m_expiry.stop();
     if (m_active) {
+        qCInfo(lcIdentity) << "Lock wallpaper identity revoked";
         m_active.reset();
         Q_EMIT identityChanged();
     }
@@ -184,31 +188,48 @@ void Monitor::unitChanged(const QDBusMessage &message)
     }
 }
 
-void Monitor::subscribe(QDBusConnection &bus, QString &subscribedOwner, const std::string &owner)
+void Monitor::subscribe(QDBusConnection &bus, Subscription &subscription, const std::string &owner)
 {
     const auto name = QString::fromStdString(owner);
-    if (subscribedOwner == name) {
+    if (subscription.confirmed == name || (subscription.pending && subscription.hooked == name)) {
         return;
     }
-    if (!subscribedOwner.isEmpty()) {
-        bus.disconnect(subscribedOwner, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
+    subscription.confirmed.clear();
+    if (!subscription.hooked.isEmpty() && subscription.hooked != name) {
+        bus.disconnect(subscription.hooked, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
                        this, SLOT(unitChanged(QDBusMessage)));
-        subscribedOwner.clear();
+        subscription.hooked.clear();
     }
-    if (!bus.connect(name, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
-                     this, SLOT(unitChanged(QDBusMessage)))) {
-        return;
+    // Keep the hook across failed or superseded Subscribe calls: QtDBus
+    // rejects connecting the same hook again, which would block every retry.
+    if (subscription.hooked.isEmpty()) {
+        if (!bus.connect(name, QString(), u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s,
+                         this, SLOT(unitChanged(QDBusMessage)))) {
+            qCWarning(lcIdentity) << "Cannot watch systemd unit changes from" << name;
+            return;
+        }
+        subscription.hooked = name;
     }
     auto call = QDBusMessage::createMethodCall(name, u"/org/freedesktop/systemd1"_s,
                                                 u"org.freedesktop.systemd1.Manager"_s, u"Subscribe"_s);
+    subscription.pending = true;
     auto *watch = new QDBusPendingCallWatcher(bus.asyncCall(call, 1000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, &subscribedOwner, name, epoch = m_epoch] {
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, &subscription, name, serial = ++subscription.serial] {
         const auto reply = watch->reply();
         watch->deleteLater();
-        if (epoch == m_epoch && (reply.type() == QDBusMessage::ReplyMessage
-            || reply.errorName() == u"org.freedesktop.systemd1.AlreadySubscribed"_s)) {
-            subscribedOwner = name;
+        if (serial != subscription.serial || subscription.hooked != name) {
+            return; // Superseded by a later call or an owner change.
         }
+        subscription.pending = false;
+        if (reply.type() != QDBusMessage::ReplyMessage
+            && reply.errorName() != u"org.freedesktop.systemd1.AlreadySubscribed"_s) {
+            qCWarning(lcIdentity) << "systemd Subscribe failed on" << name << reply.errorName();
+            return; // The next accepted snapshot sends Subscribe again.
+        }
+        subscription.confirmed = name;
+        // A lookup already running may predate the subscription and miss a
+        // unit change. Discard it; the next retry can authorize.
+        invalidate();
     });
 }
 
@@ -222,8 +243,8 @@ void Monitor::accept(Snapshot snapshot)
         return;
     }
     invalidate();
-    if (m_subscribedUser != QString::fromStdString(snapshot.userManager.owner)
-        || m_subscribedSystem != QString::fromStdString(snapshot.systemManager.owner)) {
+    if (m_subscribedUser.confirmed != QString::fromStdString(snapshot.userManager.owner)
+        || m_subscribedSystem.confirmed != QString::fromStdString(snapshot.systemManager.owner)) {
         subscribe(m_user, m_subscribedUser, snapshot.userManager.owner);
         subscribe(m_system, m_subscribedSystem, snapshot.systemManager.owner);
         // Never authorize from the snapshot used to start the subscription.
@@ -240,6 +261,7 @@ void Monitor::accept(Snapshot snapshot)
     }
     m_active = std::move(snapshot);
     m_expiry.start();
+    qCInfo(lcIdentity) << "Lock wallpaper identity granted to shell" << m_active->shell.process.pid;
     Q_EMIT identityChanged();
 }
 }

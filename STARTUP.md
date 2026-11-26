@@ -399,10 +399,12 @@ is included in the Plasma patch. A later guest run rebuilt both KWin and
 Plasma with the bus-ID checks and passed managed renewal, wrong-owner
 denial, first-frame and input checks, and retirement while still locked.
 
-For a matching CachyOS package snapshot and the cached QEMU/keyring
-setup, apply `kwin-6.8.3-managed-wallpaper-guest-trace.patch` last and
-rebuild KWin. Stage the image QML and locker prefix as in DEVELOPMENT.md.
-Then run:
+For the cached QEMU/keyring setup, apply
+`kwin-6.8.3-managed-wallpaper-guest-trace.patch` last and rebuild KWin.
+Staging resolves packages, including the guest kernel, from the host's
+current sync database. Build KWin, Plasma and the locker against the
+same Qt version first. Stage the image QML and locker prefix as in
+DEVELOPMENT.md. Then run:
 
 ```sh
 build="$HOME/.cache/plasma-handoff-6.8.3"
@@ -410,8 +412,12 @@ bash prototype/probe-stage-managed-guest.sh "$build/vm" "$build"
 bash prototype/probe-managed-guest-run.sh "$build/vm"
 ```
 
-Set one of `PROBE_SYSTEM_BUS_LOSS=1`, `PROBE_LOOKUP_RACE=1`, or
-`PROBE_LOCKED_REVOCATION=1` on the staging command to isolate that scenario.
+Set one of `PROBE_SYSTEM_BUS_LOSS=1`, `PROBE_LOOKUP_RACE=1`,
+`PROBE_LOCKED_REVOCATION=1`, `PROBE_SUBSCRIBE_RACE=1` or
+`PROBE_PUBLISH_RETRY=1` on the staging command to isolate that scenario.
+The last two each inject one fault into KWin and require both caches to
+fill anyway: an invalidation while the first systemd `Subscribe` call is
+pending, or a refused first producer publication.
 
 For a display-manager login, stage with `PROBE_DISPLAY_MANAGER=1` and
 choose `PROBE_DISPLAY_MANAGER_MODE=valid`, `black`, or `ungated`.
@@ -444,6 +450,7 @@ locked. Do not save private pixels or request unlock.
 | Wrong or missing authority | The headless unmanaged bus test shows black fallback. The matched-runtime guest verifies that a same-user primary name owner outside the managed shell unit is denied, the old producer retires, and the managed shell can return. |
 | System bus loss | In a separate guest run, masking activation and killing the system broker retired the grant within the same whole-second timer tick. Plasma retained its PID and the user bus still answered. Both drained first locked frames read back entirely black before greeter mapping; neither had desktop keyboard focus. The guest ended locked. |
 | Pending resolution | A guest-only gate held a completed refresh before KWin applied it. When a real unmanaged `plasmashell --replace` changed the primary owner, KWin discarded the old result by epoch. The unmanaged shell filled neither cache. A subsequent managed shell filled both and its first locked frames matched. This tests an owner notification delivered before result application, not all orderings. |
+| Subscribe and publish recovery | Code review found two ways to lose the grant for the whole session, so every lock showed black. In one, an invalidation while systemd's `Subscribe` call was pending discarded the reply, and QtDBus then rejected the duplicate signal hook on each retry. In the other, a failed producer publication was never retried. On the unfixed code, each injected fault (`PROBE_SUBSCRIBE_RACE`, `PROBE_PUBLISH_RETRY`) left both caches empty after 16 s. With the fix (2026-11-26, Qt 6.12.1, guest kernel 7.3.6-1), both filled. The fix keeps the hook, confirms `Subscribe` by call serial, drops lookups that predate confirmation and retries publication each second. In the same build, the full managed sequence and the display-manager valid, black and ungated modes passed, as did both private runner variants (7/7). Grants and revocations log under `org.kde.lockwallpaper.identity`. |
 | Remaining races | Bus IDs are checked on the actual watch and application connections. Replacement-bus testing, abrupt user-bus loss, and reconnect remain unverified. Owner notifications and revocation are asynchronous; the same-bus owner can change after the last check. |
 | Restart while locked | The full guest sequence verifies retirement and no new cache in four seconds. A separate guest run held greeter dispatch, saw valid first locked samples on both outputs, then restarted the managed shell and read back a black underlay sample on each output after retirement. Both cases ended locked. The readback does not measure the greeter’s own pixels or production timing. |
 

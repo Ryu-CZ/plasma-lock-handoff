@@ -16,9 +16,18 @@ if [[ ${PROBE_DISPLAY_MANAGER:-0} == 1 ]]; then
     packages+=(plasma-login-manager layer-shell-qt)
 fi
 pacman --dbpath "$PWD/arch-db" -Sp --print-format '%n %v %s %l' "${packages[@]}" >arch-packages.list
-grep -q '^linux-cachyos 7.3.5-2 ' arch-packages.list
+# The guest takes whatever the host's sync database currently resolves, so
+# rebuild the probe binaries against the matching Qt before staging.
+kernel=$(awk '$1 == "linux-cachyos" { print $2 }' arch-packages.list)
+if [[ -z $kernel ]]; then
+    echo 'linux-cachyos did not resolve from the host sync database' >&2
+    exit 1
+fi
+echo "Guest kernel: linux-cachyos $kernel"
 mkdir -p arch-download
 root=$(mktemp -d "$PWD/arch-root.XXXXXX")
+# Packages can install read-only directories; make the tree removable first.
+trap 'chmod -R u+rwX -- "$root" 2>/dev/null; rm -rf -- "$root" || echo "Could not remove $root" >&2' EXIT
 echo "Root staging: $root"
 while read -r name version size url; do
     case "$url" in
@@ -49,7 +58,12 @@ fakeroot bash -ec '
     truncate -s 10G arch-system.img
     mkfs.ext4 -q -F -d "$1" arch-system.img
 ' bash "$root"
-cp "$root/usr/lib/modules/7.3.5-2-cachyos/vmlinuz" arch-vmlinuz
+vmlinuz="$root/usr/lib/modules/$kernel-cachyos/vmlinuz"
+if [[ ! -f $vmlinuz ]]; then
+    echo "Missing guest kernel image: ${vmlinuz#"$root"}" >&2
+    exit 1
+fi
+cp "$vmlinuz" arch-vmlinuz
 mkdir -p arch-probe/{bin,lib,share}
 cp -L "$build/kwin-build/bin/"{kwin_wayland,kwin_wayland_wrapper} "$build/plasma-workspace-build/bin/plasmashell" arch-probe/bin/
 cp -L "$build/kwin-build/bin/libkwin.so.6" "$build/plasma-workspace-build/bin/libkworkspace6.so.6" \
@@ -73,6 +87,16 @@ if [[ ${PROBE_LOCKED_REVOCATION:-0} == 1 ]]; then
     touch arch-probe/test-locked-revocation
 else
     rm -f arch-probe/test-locked-revocation
+fi
+if [[ ${PROBE_SUBSCRIBE_RACE:-0} == 1 ]]; then
+    touch arch-probe/test-subscribe-race
+else
+    rm -f arch-probe/test-subscribe-race
+fi
+if [[ ${PROBE_PUBLISH_RETRY:-0} == 1 ]]; then
+    touch arch-probe/test-publish-retry
+else
+    rm -f arch-probe/test-publish-retry
 fi
 rm -f arch-probe/test-display-manager{,-black,-ungated}
 if [[ ${PROBE_DISPLAY_MANAGER:-0} == 1 ]]; then

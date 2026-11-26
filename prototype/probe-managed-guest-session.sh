@@ -45,6 +45,12 @@ fi
 if [[ -f /opt/probe/test-lookup-race ]]; then
     printf '%s\n' 'Environment=KWIN_TEST_MANAGED_LOOKUP_RACE=1' >>"$kwin"
 fi
+if [[ -f /opt/probe/test-subscribe-race ]]; then
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_SUBSCRIBE_RACE=1' >>"$kwin"
+fi
+if [[ -f /opt/probe/test-publish-retry ]]; then
+    printf '%s\n' 'Environment=KWIN_TEST_MANAGED_PUBLISH_FAIL_ONCE=1' >>"$kwin"
+fi
 printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/probe/bin/plasmashell --no-respawn' \
     'Environment=PLASMA_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER=1 QT_QPA_PLATFORM=wayland' \
     'Environment=LD_LIBRARY_PATH=/opt/probe/lib XDG_DATA_DIRS=/opt/probe/share:/usr/share' \
@@ -127,6 +133,27 @@ wait_cache() {
 old=$(user systemctl --user show -p MainPID --value plasma-plasmashell.service)
 if [[ ! -f /opt/probe/test-display-manager-black && ! -f /opt/probe/test-display-manager-ungated ]]; then
     wait_cache "$old"
+fi
+if [[ -f /opt/probe/test-subscribe-race ]]; then
+    # Both caches filled although KWin's monitor was invalidated with its
+    # first systemd Subscribe still pending. Without recovery it never grants.
+    logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+    if ! grep -Fq 'Guest invalidating with Subscribe pending' <<<"$logs"; then
+        echo 'Subscribe race was not injected' >&2
+        exit 1
+    fi
+    echo ARCH_SUBSCRIBE_RACE_RECOVERED
+    exit 0
+fi
+if [[ -f /opt/probe/test-publish-retry ]]; then
+    # KWin refused its first managed publication; both caches filled anyway.
+    logs=$(journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=plasma-kwin_wayland.service)
+    if ! grep -Fq 'Guest refusing first producer publication' <<<"$logs"; then
+        echo 'Publication failure was not injected' >&2
+        exit 1
+    fi
+    echo ARCH_PUBLISH_RETRY_RECOVERED
+    exit 0
 fi
 if [[ -f /opt/probe/test-display-manager ]]; then
     user busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver Lock

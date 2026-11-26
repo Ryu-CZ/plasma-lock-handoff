@@ -10,7 +10,7 @@ cd "$1"
 sock=$(mktemp -d)
 trap 'rm -rf -- "$sock"' EXIT
 d="$PWD/qemu/usr"
-env LD_LIBRARY_PATH="$d/lib" QEMU_MODULE_DIR="$d/lib/qemu" timeout -k 5 155 \
+env LD_LIBRARY_PATH="$d/lib" QEMU_MODULE_DIR="$d/lib/qemu" timeout -k 5 240 \
     "$d/bin/qemu-system-x86_64" -L "$d/share/qemu" -accel kvm -machine q35 -cpu host \
     -m 6144 -smp 4 -device VGA -nic none -display none -no-reboot -snapshot \
     -smbios type=1,product=plasma-handoff-arch-guest \
@@ -55,6 +55,8 @@ command = ('mkdir -p /opt/probe; mount -o ro /dev/vdb /opt/probe && '
            'timeout 70 bash /opt/probe/arch-guest-setup.sh; '
            'printf "\\nARCH_GUEST_RESULT=%s\\n" "$?"')
 s.sendall((command + '\n').encode())
+# The guest script has its own 70 s limit; give it a fresh budget after boot.
+deadline = time.monotonic() + 90
 pending = b''
 while time.monotonic() < deadline:
     try:
