@@ -45,9 +45,38 @@ Plasma's first wallpaper submission, which is not logged.
 20:34:36, both grants came by 20:34:38.5 and PowerDevil started at
 20:34:43.5. The first lock was at 20:36:04 and the unlock at about
 20:36:08, and the user saw no dim on either. The dim is therefore a
-startup-window effect, not a first-lock effect. Which startup activity
-causes it (PowerDevil's brightness write, or the first wallpaper
-submission arriving late) has not been separated.
+startup-window effect, not a first-lock effect.
+
+**Cause found: Plasma revoked the frame during the lock.** Temporary
+logging (not committed) showed that, for a lock within a few seconds
+of login, the wallpaper was cached before the lock, then cleared while
+still locked: at 20:44:12.11 (0.35 s after the lock), 21:03:13.18
+(0.94 s) and 21:09:01.82 (2.8 s). KWin rejects submissions while locked,
+so the semi-transparent greeter showed over black until unlock.
+PowerDevil started after the first and last clears, which rules it out.
+The trigger was the image wallpaper's `lockWallpaperReady`. Its
+`TransientImage` reported `Loading` while the size, DPR, source and config
+were unchanged. `TransientImage` does this whenever its window is not
+exposed. The likely route is that KWin stops frame callbacks to the
+covered desktop, and a plasmashell still drawing at startup is then
+marked unexposed. That explains why idle sessions never showed it.
+
+**Fix passed (Plasma readiness latch).** The patched `ImageStackView`
+stays ready through `Loading` only for the same item, source, size, fill
+mode, color and blur that were last ready; any real change still
+revokes. A new `testLockWallpaperReadyWhileUnexposed` hides the view,
+which fails on the old QML and passes with the fix (frontend 9/9). Both
+private runner variants passed all seven scenarios, as did the
+seven-test protocol fixture suite. With the fix live, the
+21:18:51 lock again hit `Loading` 3.2 s later, readiness stayed true, and
+KWin kept the cache through unlock. The user saw no dim on lock; a
+possible dim on unlock was the lock image's darkened strip, not a
+change in the frame. During these tests, logging back in 8 s after a
+logout gave a separate black screen with no desktop: the new session
+could not start while the old `graphical-session.target` was still
+stopping. That belongs to the
+[logout handoff](../plasma-logout-handoff/README.md), not to this
+patch.
 
 ## Windowed check
 
