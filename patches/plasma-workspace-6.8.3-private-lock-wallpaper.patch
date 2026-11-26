@@ -603,26 +603,41 @@ index d756dab..e5ac5fd 100644
      qunsetenv("QT_WAYLAND_DISABLE_FIXED_POSITIONS");
      qputenv("QT_WAYLAND_RECONNECT", "1");
 diff --git a/wallpapers/image/imagepackage/contents/ui/ImageStackView.qml b/wallpapers/image/imagepackage/contents/ui/ImageStackView.qml
-index 4b80741..4442f07 100644
+index 4b80741..af78c90 100644
 --- a/wallpapers/image/imagepackage/contents/ui/ImageStackView.qml
 +++ b/wallpapers/image/imagepackage/contents/ui/ImageStackView.qml
-@@ -25,6 +25,12 @@ QQC2.StackView {
+@@ -25,6 +25,27 @@ QQC2.StackView {
      readonly property url modelImage: mediaProxy.modelImage
      property bool forceImageAnimation: false
- 
+
 +    // Do not snapshot an outgoing image or a half-finished crossfade.
 +    readonly property bool lockWallpaperReady: !reloadQueued && !busy && !pendingImage && !!currentItem
 +        && (mediaProxy.backgroundType === Wallpaper.BackgroundType.Image || mediaProxy.backgroundType === Wallpaper.BackgroundType.VectorImage)
-+        && currentItem.status === Image.Ready && String(currentItem.source) === String(modelImage)
++        && String(currentItem.source) === String(modelImage)
++        && (currentItem.status === Image.Ready
++            || (currentItem.status === Image.Loading && currentItem === readyItem && readySignature === lockWallpaperSignature))
 +    property bool reloadQueued: false
++
++    // TransientImage reports Loading while its window is unexposed, such as the
++    // desktop under the lock screen once frame callbacks stop. Its pixels do not
++    // change, so stay ready for the item and inputs that were last ready.
++    readonly property string lockWallpaperSignature: [String(modelImage), sourceSize.width, sourceSize.height, fillMode, configColor, blur].join("\n")
++    property Item readyItem: null
++    property string readySignature: ""
++    onLockWallpaperReadyChanged: {
++        if (lockWallpaperReady && currentItem.status === Image.Ready) {
++            readyItem = currentItem;
++            readySignature = lockWallpaperSignature;
++        }
++    }
 +
      /**
       * Stores pending image here to avoid the default image overriding the true image.
       *
-@@ -38,10 +44,15 @@ QQC2.StackView {
+@@ -38,10 +59,15 @@ QQC2.StackView {
      property Component animatedImageComponent
      property Component dayNightComponent
- 
+
 -    onFillModeChanged: Qt.callLater(loadImage);
 -    onModelImageChanged: Qt.callLater(loadImage);
 -    onConfigColorChanged: Qt.callLater(loadImage);
@@ -636,29 +651,29 @@ index 4b80741..4442f07 100644
 +        reloadQueued = true;
 +        Qt.callLater(loadImage);
 +    }
- 
+
      function createBackgroundComponent() {
          switch (mediaProxy.backgroundType) {
-@@ -74,6 +85,7 @@ QQC2.StackView {
+@@ -74,6 +100,7 @@ QQC2.StackView {
      }
- 
+
      function loadImage(skipAnimation) {
 +        reloadQueued = true;
          if (pendingImage) {
              pendingImage.statusChanged.disconnect(replaceWhenLoaded);
              pendingImage.destroy();
-@@ -113,6 +125,7 @@ QQC2.StackView {
+@@ -113,6 +140,7 @@ QQC2.StackView {
              return;
          }
- 
+
 +        reloadQueued = false;
          pendingImage.statusChanged.connect(replaceWhenLoaded);
          replaceWhenLoaded();
      }
-@@ -174,7 +187,10 @@ QQC2.StackView {
- 
+@@ -174,7 +202,10 @@ QQC2.StackView {
+
          targetSize: view.sourceSize
- 
+
 -        onActualSizeChanged: Qt.callLater(view.loadImageImmediately);
 +        onActualSizeChanged: {
 +            view.reloadQueued = true;
@@ -680,3 +695,72 @@ index 14aac83..d4aea0d 100644
      // used by WallpaperInterface for drag and drop
      onOpenUrlRequested: (url) => {
          if (root.pluginName === "org.kde.image") {
+diff --git a/wallpapers/image/plugin/autotests/tst_imagefrontend.cpp b/wallpapers/image/plugin/autotests/tst_imagefrontend.cpp
+index e3d549b..e6aac89 100644
+--- a/wallpapers/image/plugin/autotests/tst_imagefrontend.cpp
++++ b/wallpapers/image/plugin/autotests/tst_imagefrontend.cpp
+@@ -104,6 +104,7 @@ private Q_SLOTS:
+     void testLoadWallpaper_data();
+     void testLoadWallpaper();
+     void testReloadWallpaperOnScreenSizeChanged();
++    void testLockWallpaperReadyWhileUnexposed();
+
+     void testCustomAccentColorFromWallpaperMetaData();
+     void testSVGDarkLightVariant();
+@@ -320,6 +321,56 @@ void ImageFrontendTest::testReloadWallpaperOnScreenSizeChanged()
+     QCOMPARE(evaluate<QSizeF>(fourthItem, "sourceSize"), QSizeF(1920, 1080));
+ }
+
++void ImageFrontendTest::testLockWallpaperReadyWhileUnexposed()
++{
++    // An unexposed window (e.g. the desktop under the lock screen, whose frame
++    // callbacks stop) makes TransientImage report Loading without changing its
++    // pixels. That must not revoke the lock wallpaper; a real change must.
++    const QString singleImagePath = m_dataDir.absoluteFilePath(ImageBackendTestData::defaultImageFileName1);
++    QVERIFY(QFileInfo::exists(singleImagePath));
++    QVariantMap initialProperties;
++    initialProperties.insert(QStringLiteral("fillMode"), 2 /* PreserveAspectCrop */);
++    initialProperties.insert(QStringLiteral("configColor"), QStringLiteral("black"));
++    initialProperties.insert(QStringLiteral("blur"), false);
++    initialProperties.insert(QStringLiteral("source"), singleImagePath);
++    const QSize sourceSize(320, 240);
++    initialProperties.insert(QStringLiteral("sourceSize"), sourceSize);
++    initialProperties.insert(QStringLiteral("width"), sourceSize.width());
++    initialProperties.insert(QStringLiteral("height"), sourceSize.height());
++    initialProperties.insert(QStringLiteral("wallpaperInterface"), QVariant::fromValue(m_wallpaperInterface.data()));
++    m_view->setInitialProperties(initialProperties);
++
++    QByteArray errorMessage;
++    QVERIFY2(initView(m_view.data(), QUrl::fromLocalFile(QFINDTESTDATA("../../imagepackage/contents/ui/ImageStackView.qml")), &errorMessage),
++             errorMessage.constData());
++    m_view->show();
++    QVERIFY(QTest::qWaitForWindowExposed(m_view));
++    QQuickItem *rootObject = m_view->rootObject();
++    QVERIFY(rootObject);
++    QTRY_VERIFY(evaluate<bool>(rootObject, "lockWallpaperReady"));
++    auto *item = evaluate<QQuickItem *>(rootObject, "currentItem");
++    QVERIFY(item);
++
++    QSignalSpy readySpy(rootObject, SIGNAL(lockWallpaperReadyChanged()));
++    QSignalSpy statusSpy(item, SIGNAL(statusChanged()));
++    m_view->hide();
++    QTRY_VERIFY(!statusSpy.isEmpty());
++    QCOMPARE(evaluate<int>(item, "status"), 2 /* Loading */);
++    QVERIFY(evaluate<bool>(rootObject, "lockWallpaperReady"));
++
++    m_view->show();
++    QVERIFY(QTest::qWaitForWindowExposed(m_view));
++    QTRY_COMPARE(evaluate<int>(item, "status"), 1 /* Ready */);
++    QCOMPARE(evaluate<QQuickItem *>(rootObject, "currentItem"), item);
++    QVERIFY(evaluate<bool>(rootObject, "lockWallpaperReady"));
++    QCOMPARE(readySpy.count(), 0);
++
++    // A different size can render different pixels, so it still revokes.
++    evaluate<void>(rootObject, "sourceSize = Qt.size(640, 480);");
++    QVERIFY(!evaluate<bool>(rootObject, "lockWallpaperReady"));
++    QTRY_VERIFY(evaluate<bool>(rootObject, "lockWallpaperReady"));
++}
++
+ void ImageFrontendTest::testCustomAccentColorFromWallpaperMetaData()
+ {
+     auto changeTheme = [](Qt::ColorScheme scheme) {

@@ -279,7 +279,11 @@ not first-frame pixels or latency.
 
 Production still needs a stable binding
 between the shell's screen and the compositor output across replug, and a
-way to retry a publication that was ignored during lock.
+way to retry a publication that was ignored during lock. The image
+plugin's readiness no longer revokes when only window exposure changes
+(`testimagefrontend` in the Plasma build covers this), so ordinary early
+locks keep their frame; a real wallpaper change during lock still shows
+black until unlock.
 
 ### Production decision
 
