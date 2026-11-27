@@ -1,5 +1,5 @@
 diff --git a/autotests/integration/lockscreen.cpp b/autotests/integration/lockscreen.cpp
-index bb44dbd..21790ac 100644
+index bb44dbd..85ee65b 100644
 --- a/autotests/integration/lockscreen.cpp
 +++ b/autotests/integration/lockscreen.cpp
 @@ -786,6 +786,32 @@ void LockScreenTest::testPrivateWallpaperProducer()
@@ -68,7 +68,7 @@ index bb44dbd..21790ac 100644
          env.insert(QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_DESKTOP_CONNECTION"), QStringLiteral("1"));
      } else {
          env.insert(lateGrant ? QStringLiteral("PLASMA_TEST_LOCK_WALLPAPER_GRANT_SOCKET") : QStringLiteral("PLASMA_PRIVATE_LOCK_WALLPAPER_FD"),
-@@ -881,7 +911,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -881,9 +911,17 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          const auto image = scene->cachedLockWallpaper(outputs[index]);
          return image.isNull() ? QColor() : image.pixelColor(10, 10);
      };
@@ -76,8 +76,18 @@ index bb44dbd..21790ac 100644
 +    if (lateGrant || desktopGrant || managedDenied) {
          QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
          QTRY_VERIFY(bus->isServiceRegistered(QStringLiteral("org.kde.plasmashell")).value());
++        // Plasma drops setWallpaper for a screen that has no desktop yet. A
++        // non-black output does not prove one exists: a startup wallpaper is
++        // visible before Plasma is.
++        QTRY_VERIFY(std::ranges::all_of(outputs, [](LogicalOutput *output) {
++            return std::ranges::any_of(workspace()->windows(), [output](Window *window) {
++                return window->isDesktop() && window->output() == output;
++            });
++        }));
          QTRY_VERIFY(outputPixel(outputs[0]) != QColor(Qt::black));
-@@ -915,7 +945,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+         QTRY_VERIFY(outputPixel(outputs[1]) != QColor(Qt::black));
+     } else {
+@@ -915,7 +953,7 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          }
          QVERIFY(setWallpaper(plugin, config, i));
      }
@@ -86,7 +96,7 @@ index bb44dbd..21790ac 100644
          QTRY_COMPARE(outputPixel(outputs[0]), expected[0]);
          QTRY_COMPARE(outputPixel(outputs[1]), expected[1]);
          QVERIFY(!framePixel(0).isValid());
-@@ -985,8 +1015,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -985,8 +1023,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          QCOMPARE(outputPixel(outputs[1]), expected[1]);
          QVERIFY(server->publishLockWallpaperProducer(scene, owner));
      }
@@ -99,7 +109,7 @@ index bb44dbd..21790ac 100644
 
      auto desktop = showWindow();
      QVERIFY(desktop.window);
-@@ -1056,6 +1088,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
+@@ -1056,6 +1096,10 @@ void LockScreenTest::testPlasmaWallpaperProducer()
          }
          QVERIFY(server->isScreenLocked());
      };
