@@ -48,7 +48,7 @@ index e083f77..5bc6b64 100644
      });
      const auto outputs = workspace()->outputs();
      QCOMPARE(outputs.count(), 2);
-@@ -779,6 +792,238 @@ void LockScreenTest::testPrivateWallpaperProducer()
+@@ -779,6 +792,246 @@ void LockScreenTest::testPrivateWallpaperProducer()
      UNLOCK;
  }
  
@@ -232,11 +232,19 @@ index e083f77..5bc6b64 100644
 +            // Use a non-text key; do not type into the greeter.
 +            pressFunctionKey();
 +        }
-+        QSignalSpy greeterAdded(workspace(), &Workspace::windowAdded);
++        QSignalSpy windowsAdded(workspace(), &Workspace::windowAdded);
 +        dispatch->setEnabled(true);
-+        QVERIFY(greeterAdded.wait());
-+        auto *greeter = greeterAdded.first().first().value<Window *>();
-+        QVERIFY(greeter->isLockScreen());
++        // The real shell can add a window first; wait for the lock screen.
++        const auto addedGreeter = [&]() -> Window * {
++            for (const QList<QVariant> &arguments : std::as_const(windowsAdded)) {
++                if (auto *window = arguments.first().value<Window *>(); window->isLockScreen()) {
++                    return window;
++                }
++            }
++            return nullptr;
++        };
++        QTRY_VERIFY(addedGreeter());
++        auto *greeter = addedGreeter();
 +        if (checkInputAndStacking) {
 +            QCOMPARE(greeter->layer(), AboveLayer);
 +            const auto &stack = workspace()->stackingOrder();

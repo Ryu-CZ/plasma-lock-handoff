@@ -10,6 +10,16 @@ Dated results and dropped designs, newest first. Current state is in the
 
 ## 2026-11-27
 
+### Test race: shell window before the greeter
+
+In maintenance's VM guest (system user, no user session), `managed-denied`
+failed 1 of 8 runs: `'greeter->isLockScreen()' returned FALSE`
+(lockscreen.cpp:1084). The test took the first window added after the lock as
+the greeter. The real plasmashell had painted 248 ms earlier and could add a
+window first. Not a lock bug. The test now waits until a lock-screen window is
+added. The KWin stack still applies in order, and the file compiles. Not yet
+rerun in the guest.
+
 ### Live baseline confirmed
 
 Maintenance build `20261127T202334-plasma6.8.3-qt6.12.1-4bdcfd79`. The logins at
