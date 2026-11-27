@@ -1,27 +1,36 @@
-# Install for one Plasma Wayland account
+# Manual install for one account
 
-This enables the wallpaper handoff on lock, not on the login screen. It
-leaves system packages untouched and takes effect at the next login.
-Tested on CachyOS with Plasma 6.8.3 and Qt 6.12.0. This is a local source
-build, not a package that can be carried across Plasma upgrades.
+Installs the lock handoff (not the login handoff) from your own build into
+`~/.local/opt`, for one Plasma Wayland account. System packages stay untouched.
+Takes effect at the next login.
 
-## Prepare the build
+**The live PC now uses the
+[maintenance guard](../plasma-handoff-maintenance/INSTALL.md) instead.** Use one
+way, not both. The block below refuses to run if either unit has a drop-in.
 
-Build KWin (including `kwin_wayland_wrapper`), Plasma Workspace and
-KScreenLocker from matching 6.8.3 sources. Use the managed patch stack and
-stage the image wallpaper QML as described in
-[DEVELOPMENT.md](DEVELOPMENT.md#real-plasma-publisher-headless).
-Install KScreenLocker into its private `locker-prefix` per that guide.
-Skip the optional guest-trace patch for a fresh install. Keep the build
-and locker prefix in place: the build binaries can contain absolute
-library search paths, and the locker has a compiled-in greeter fallback.
+Tested on CachyOS, Plasma 6.8.3, Qt 6.12.0, and after a rebuild with Qt 6.12.1.
+It is a local source build and does not survive a Plasma or Qt upgrade.
 
-## Enable it
+## 1. Build
 
-Run this in Bash from your normal Wayland session. Adjust `build` for
-your build location and the Plasma build directory name if different.
-If you already override either user service, inspect and merge that
-configuration instead of running this block.
+1. Build KScreenLocker, Plasma Workspace and KWin (including
+   `kwin_wayland_wrapper`) as in [DEVELOPMENT.md](DEVELOPMENT.md#build). Leave
+   out the guest-trace patch.
+2. [Stage the wallpaper QML](DEVELOPMENT.md#stage-the-wallpaper-qml) in the build
+   directory.
+3. Keep the build directory and `locker-prefix`: the binaries can contain
+   absolute library paths, and the locker has a compiled-in greeter fallback.
+
+Undo: nothing outside the build directory has changed.
+
+## 2. Enable
+
+Run in Bash from your Wayland session. Set `build` to your build directory. If
+you already override either unit, merge by hand instead.
+
+It creates `~/.local/opt/plasma-lock-handoff-6.8.3` and one
+`90-lock-wallpaper.conf` drop-in for each of `plasma-kwin_wayland.service` and
+`plasma-plasmashell.service`.
 
 ```bash
 (
@@ -70,9 +79,20 @@ systemctl --user daemon-reload
 )
 ```
 
-Save your work, then log out and back into **Plasma (Wayland)**. Do not
-restart KWin in the running session. Run the following to confirm both
-units are running binaries from the per-user prefix:
+`UnsetEnvironment` names five of the guest-trace test variables, not
+`KWIN_TEST_MANAGED_SUBSCRIBE_RACE` or `KWIN_TEST_MANAGED_PUBLISH_FAIL_ONCE`.
+They do nothing without that patch.
+
+Undo: [step 5](#5-roll-back).
+
+## 3. Log in again
+
+Save your work, log out, log in to **Plasma (Wayland)**. Do not restart KWin in
+the running session.
+
+## 4. Check
+
+Both units must run from the new prefix:
 
 ```bash
 for unit in plasma-kwin_wayland.service plasma-plasmashell.service; do
@@ -81,24 +101,23 @@ for unit in plasma-kwin_wayland.service plasma-plasmashell.service; do
 done
 ```
 
-A few seconds after login, both processes should log a grant. A
-`revoked` line with no later `granted` means locking falls back to black:
+Both processes should log a grant within a few seconds. `revoked` with no later
+`granted` means locks are black
+([line meanings](README.md#check-a-live-system)).
 
 ```bash
 journalctl --user -b -u plasma-kwin_wayland -u plasma-plasmashell -o short-monotonic \
     | grep -E 'Lock wallpaper identity|systemd Subscribe failed|Cannot watch systemd'
 ```
 
-Lock once with **Meta+L**. For a supported static image or solid color,
-look for the wallpaper staying visible as desktop windows disappear and
-check that the prompt appears on the first click. If no valid wallpaper
-was cached, black is expected. An opaque greeter theme can conceal the
-underlay.
+Lock once with **Meta+L**. With a static image or solid color the wallpaper stays
+while windows disappear, and the prompt appears on the first click. Black is
+expected without a cached wallpaper. An opaque greeter theme hides the underlay.
 
-## Roll back or upgrade Plasma
+## 5. Roll back
 
-If the desktop fails to start, switch to a text console with
-**Ctrl+Alt+F3** and sign in. Remove just these two overrides:
+If the desktop does not start, switch to a text console (**Ctrl+Alt+F3**) and
+sign in. Remove the two drop-ins:
 
 ```bash
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -107,8 +126,10 @@ rm -f "$units/plasma-kwin_wayland.service.d/90-lock-wallpaper.conf" \
 systemctl --user daemon-reload
 ```
 
-End the failed graphical session if it is still running, then log into
-Plasma again. The next login uses the stock packages. Roll back before
-upgrading Plasma or Qt; re-enable only after rebuilding for the new
-versions. Once the stock session is running, the private install
-directory can be removed.
+End the failed graphical session if it still runs, then log in. The next login
+uses the stock packages, and the install directory can then be removed.
+
+## Upgrading Plasma or Qt
+
+Roll back **before** the upgrade. Enable again only after rebuilding against the
+new versions.
