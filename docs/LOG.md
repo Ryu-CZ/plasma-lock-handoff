@@ -435,7 +435,7 @@ Reason: it could delay the prompt and still show black.
 - **Wallpaper-only readback (`925cdc8`).** `plasmashell` and `shelltest` built on
   CachyOS with Qt 6.12; both selected tests passed. No distro packages or live
   settings changed.
-- **Qt Quick prototype (`4615fef`, [page](../index.html)).** Qt 6.12, KWin 6.8.3
+- **Qt Quick prototype (`4615fef`; its proposal page `index.html` was removed on 2026-11-27, see git history).** Qt 6.12, KWin 6.8.3
   virtual backend, private bus. Passed (`bash prototype/test-nested.sh`): UI
   removal, retained wallpaper while the source changes, per-output readiness,
   black fallback. Client snapshots only.
