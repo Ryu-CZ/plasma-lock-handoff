@@ -1,121 +1,132 @@
-# Production transport proposal
+# Private wallpaper channel
 
-**Status: KWin endpoint, SHM fixture, and real Plasma publisher verified
-on virtual outputs.** The headless test launcher passes the private socket
-directly to the patched shell. The old RGB D-Bus transport is retained
-for its separate reference smoke test. No production launch integration,
-GPU sharing, or changes to the lock/unlock state machine were made.
+How wallpaper pixels get from plasmashell into KWin: a private Wayland extension,
+`kwin_lock_wallpaper_v1`, carrying shared-memory buffers. Who may use it is in
+[STARTUP.md](STARTUP.md).
 
-## Existing code to build on (Plasma 6.8.3)
+Status: implemented; used live through the managed grant; tested on virtual
+outputs. No GPU buffer sharing. No change to the lock/unlock state machine.
 
-- Plasma Workspace's patched `shell/desktopview.cpp` isolates the
-  wallpaper item with `DesktopView::grabWallpaperFrame()`. Qt Quick's
-  asynchronous result is a CPU image, not an exported GPU texture.
-- KWin's `src/wayland_server.cpp` uses `WaylandServer::createConnection()`
-  to create a socketpair and an identified `ClientConnection`. The
-  screen locker is an example of passing the client fd to a specific
-  child (`KSldApp::setWaylandFd()` and `WAYLAND_SOCKET` in KScreenLocker
-  `ksldapp.cpp`). Borrow the pattern, not the greeter's identity.
-- KWin's `src/wayland/display.cpp` resolves a `wl_buffer` via
-  `Display::bufferForResource()` (SHM, DMA-BUF, or single-pixel).
-  `GraphicsBufferRef` (in `src/core/graphicsbuffer.h`) pins buffers;
-  `SurfaceItemWayland`/ `SurfaceItem` show how the scene consumes buffer
-  data and release points. `EglContext::importDmaBufAsTexture()` is an
-  existing import path, not a synchronization or lifetime policy by itself.
+## Rules
 
-## Private, wallpaper-only channel
+- The global is visible to one compositor-selected connection, checked again at
+  bind and on each request. A public connection can neither see nor bind it.
+- Live: Plasma's normal Wayland connection after the managed grant.
+- Test fixtures only: `WaylandServer::createLockWallpaperConnection` creates a
+  CLOEXEC socketpair with one filtered client and refuses a second owner. The
+  launcher passes exactly one descriptor, which Plasma takes before normal
+  startup. Losing that client clears its tokens and cache
+  (`LockWallpaperProducer`).
+- Never grant by process name, UID or a claim on the public socket. Without a
+  grant, no wallpaper.
+- Do not pass a producer descriptor to plugins or unrelated children.
+- A new connection or grant starts with new tokens and an empty cache.
+- KWin trusts the selected shell to send wallpaper only; it cannot tell from the
+  pixels. Plasma submits only an isolated wallpaper render, never the desktop
+  window. The buffer is not in the window tree and takes no input.
 
-Use a versioned private Wayland extension on a compositor-created
-socketpair. For the first milestone the isolated launcher can start a
-fixture producer and pass exactly one fd. The production session launcher
-must explicitly provide that fd to its selected Plasma shell (or set up
-that same connection on shell restart); normal systemd/D-Bus shell
-activation does not automatically inherit it. Until that integration
-exists, fail closed rather than granting access by process name, UID,
-or a claim on the public socket. Do not pass the fd to plugins or unrelated
-children. Plasma can keep its normal Qt Wayland connection; the producer
-helper owns the private connection and creates wallpaper buffers on it.
+## Protocol
 
-Filter the extension global to the single registered `ClientConnection`;
-check it again at bind/request time. Use a fresh connection and revoke the
-old epoch on shell replacement. This trusts the designated shell to
-produce wallpaper-only pixels; KWin cannot infer that provenance from
-image bytes. Submit only the result of an isolated wallpaper render.
-Never read back or reuse the desktop window, and do not put this buffer
-in the window tree or route input through it.
+| Message | Direction | Arguments |
+| --- | --- | --- |
+| `output` | KWin → shell | token, generation, width, height, name (diagnostic only) |
+| `removed` | KWin → shell | token |
+| `submit` | shell → KWin | token, generation, revision, `wl_buffer` |
+| `invalidate` | shell → KWin | token, generation, newer revision |
+| `destroy` | shell → KWin | drops the resource and clears its cache |
 
-## Output and buffer contract
+## Outputs, generations, revisions
 
-1. KWin advertises a connection-local output token, generation, and
-   required pixel size. The producer tags the async render at **start**
-   and returns that token and generation with a `wl_buffer`. Names
-   are diagnostic only. A changed output mapping (backend identity,
-   geometry, pixel size, scale or transform) advances the generation;
-   removal retires the token, including same-name reconnects. An unrelated
-   output change does not invalidate a current slot.
-2. At submission, validate ownership, token, generation, size, format,
-   and allocation limits. Keep at most one ready cache per output and
-   bound pending imports. Reject obsolete or unsupported submissions
-   without replacing a good current cache. Ignore publication while
-   locked in the first version; invalidate even while locked.
-3. Track a wallpaper revision independently of the output generation.
-   On a wallpaper change, removal, or transition to unsupported content,
-   Plasma sends `invalidate(token, generation, newRevision)` on the same
-   ordered connection before starting a new render. KWin accepts only a
-   strictly newer revision for the current token and generation, updates
-   the expected revision, clears the cache, and repaints if locked.
-   Invalidation is allowed during lock even though publication is not.
-   A render captures all three identifiers at start; Plasma cancels or
-   drops old callbacks, and KWin rejects submissions whose revision is
-   not the current one. Any pending import must check the same tuple
-   again before becoming the ready cache. If no replacement is possible,
-   leave the slot empty and show black. Start each new output generation
-   with an empty cache and initial revision zero; a request for an old
-   generation cannot invalidate the new slot.
-4. First milestone: accept a full-size, opaque SHM buffer via KWin's
-   SHM integration; copy with validated bounds into compositor-owned
-   storage before releasing the client buffer. SHM contents cannot
-   be assumed immutable merely because a ref exists. Use the existing
-   image render path and schedule repaint when invalidating a shown cache.
-   Keep the copy out of the lock path.
-5. A later GPU implementation must wait for producer readiness before
-   promoting a buffer, pin the import per render device and through
-   every GPU use, and signal release only when all cache and in-flight
-   references have retired. Reuse KWin's existing synchronization and
-   release machinery where it matches; do not assume import success
-   means rendering is complete. Verify with delayed acquire and release
-   tests before exposing DMA-BUF in the private interface.
-6. On owner disconnect, output invalidation, or no renderable buffer for
-   the current generation, use black under the greeter. No wallpaper
-   operation may defer desktop hiding, input blocking, or the prompt.
-   The greeter continues normal alpha composition; opaque themes can
-   still paint black. Do not retain a greeter frame for unlock here.
+- Tokens belong to one connection. Removing an output retires its token, also
+  when an output with the same name comes back.
+- A change of backend output, geometry, pixel size, scale or transform advances
+  the generation. A new generation starts at revision 0 with no pixels. A change
+  on one output does not affect the others.
+- A wallpaper change, removal or switch to unsupported content makes Plasma send
+  `invalidate` with a newer revision. It goes on the same ordered connection,
+  before the next render.
+- A render records token, generation and revision when it **starts**. Plasma
+  drops old callbacks; KWin rejects anything that is not current. A request for an
+  old generation cannot touch the new one.
+- KWin keeps at most one ready image per output. A rejected submission leaves a
+  good cache alone.
+- While locked: `submit` is ignored, `invalidate` still works (and repaints).
 
-## Verified SHM milestone
+## Buffers
 
-The isolated `testPrivateWallpaperProducer` fixture feeds two distinct
-SHM colors through the private endpoint with the greeter held back:
+| Property | Limit |
+| --- | --- |
+| Type | `wl_shm`, opaque XRGB8888 |
+| Size | Exactly the announced pixel size |
+| Dimensions | ≤ 8192 per side, ≤ 40 MiB |
+| Stride | ≥ width × 4 |
 
-- A public connection cannot see or bind the wallpaper interface.
-- With a valid buffer, lock presents the per-output fixture color, not
-  desktop content; existing lock input and stacking tests still pass.
-- A resize invalidates the affected cache; an old-generation publication
-  and a token for a removed or reconnected output cannot repopulate it.
-  The unchanged output survives the change; after unlock a new valid
-  submission can repopulate the updated output.
-- Without changing the output generation, cache revision A, delay a second
-  render for A, and revoke it with revision B (wallpaper changed or gone).
-  Release the delayed A submission while unlocked and verify that the
-  next lock is black, not A, on that output. Submit B while unlocked and
-  confirm the next lock uses B. Revoke B during lock with the greeter held
-  back; verify black on that output and no effect on the other one.
-- Wrong size/format is rejected, released SHM reuse cannot mutate the
-  cached image, and disconnect drops both caches without affecting the
-  lock. Black is expected where no valid cache remains.
+- KWin copies into its own memory before releasing the buffer. Later writes
+  cannot change the cache. The shell waits for `wl_buffer.release` before reuse.
+- KWin reads the SHM descriptor directly, so a truncated file rejects the
+  submission.
+- The copy happens at submission, never in the lock path.
+- Plasma starts a capture 250 ms after the last change.
 
-The headless Plasma helper now exercises this channel end to end.
-[Production startup and restart](STARTUP.md) has a source-checked
-design, not an implementation. Durable screen association and retry
-after ignored locked publications are also open. Measure transfer and rendering
-costs before choosing a GPU transport. Physical-display review remains
-separate; see [VISUAL-CHECK.md](VISUAL-CHECK.md).
+## Failure
+
+The greeter maps normally with an alpha buffer. Uncovered pixels show KWin's
+wallpaper or black, never the desktop. The prompt waits for no loading signal.
+
+Owner disconnect, invalidation or no image for the current generation: black
+under the greeter. No wallpaper step may delay hiding the desktop, blocking input
+or showing the prompt. An opaque greeter theme still paints over the underlay. No
+greeter frame is kept for unlock.
+
+## Tests
+
+`testPrivateWallpaperProducer` feeds two SHM colors with the greeter held back:
+
+- A public connection cannot see or bind the interface.
+- Lock shows each output's fixture color, not the desktop; input and stacking
+  tests pass.
+- Invalid size, format and truncated storage are rejected.
+- Writing to released SHM does not change the cache.
+- Resize invalidates that output and leaves the other. Old-generation, removed
+  and reconnected tokens cannot refill it. A new submission after unlock can.
+- Cache revision A, delay a second render of A, invalidate with B. The late A is
+  rejected and the next lock is black.
+- A submitted B shows on the next lock. Invalidating B during lock gives black on
+  that output only.
+- Dropping the publisher resource, or disconnecting, gives black while the
+  session stays locked.
+
+The first newly rendered locked frame is checked on both outputs after draining
+in-flight unlocked frames. The real-shell tests are in
+[DEVELOPMENT.md](DEVELOPMENT.md#real-plasma-publisher-headless).
+
+## Open
+
+- Stable binding between the shell's screen and the compositor output across
+  replug.
+- Retry of a publication ignored while locked.
+- Transfer and render cost: measure before choosing a GPU transport.
+- Physical-display review: [VISUAL-CHECK.md](VISUAL-CHECK.md).
+
+### Requirements for a GPU transport (not built)
+
+- Bound pending imports. Check token, generation and revision again before an
+  import becomes the cache.
+- Wait for producer readiness before promoting a buffer; a successful import does
+  not mean rendering is complete.
+- Pin the import per render device and through every GPU use; release only when
+  all cache and in-flight references are gone.
+- Reuse KWin's synchronization and release code where it fits.
+- Test delayed acquire and release before exposing DMA-BUF.
+
+## KWin and Plasma 6.8.3 code it builds on
+
+| Code | Use |
+| --- | --- |
+| `shell/desktopview.cpp`, `DesktopView::grabWallpaperFrame()` (patched) | Isolates the wallpaper item. Qt Quick's async grab is a CPU image, not a GPU texture |
+| `src/wayland_server.cpp`, `WaylandServer::createConnection()` | Socketpair and identified `ClientConnection` |
+| `KSldApp::setWaylandFd()`, `WAYLAND_SOCKET` (`ksldapp.cpp`) | Pattern for handing a socket to one child (the greeter) |
+| `src/wayland/display.cpp`, `Display::bufferForResource()` | Resolves SHM, DMA-BUF or single-pixel buffers |
+| `GraphicsBufferRef` (`src/core/graphicsbuffer.h`) | Pins buffers |
+| `SurfaceItemWayland`, `SurfaceItem` | How the scene consumes buffers and release points |
+| `EglContext::importDmaBufAsTexture()` | Existing import path, without a sync or lifetime policy |
