@@ -16,6 +16,7 @@ Apply in this order, to tag `v6.8.3`.
 | | 3 | `plasma-workspace-6.8.3-private-lock-wallpaper` | Private SHM publisher, image readiness |
 | | 4 | `plasma-workspace-6.8.3-desktop-wallpaper-grant-test` | Existing-connection test hook |
 | | 5 | `plasma-workspace-6.8.3-managed-wallpaper-grant` | Managed grant |
+| | 6 | `plasma-workspace-6.8.3-lock-wallpaper-retry` | Retry a grab skipped before the window is exposed |
 | kwin (`3e528155`) | 1 | `kwin-6.8.3-lock-wallpaper` | Cache, underlay, D-Bus receiver, tests |
 | | 2 | `kwin-6.8.3-private-lock-wallpaper` | Private protocol |
 | | 3 | `kwin-6.8.3-plasma-lock-wallpaper-test` | Real-shell tests |
@@ -33,7 +34,7 @@ the three source checkouts.
 repo=/path/to/plasma-lock-handoff
 git -C kscreenlocker apply "$repo/patches/kscreenlocker-6.8.3-wallpaper-underlay.patch"
 for p in wallpaper-readback publish-lock-wallpaper private-lock-wallpaper \
-         desktop-wallpaper-grant-test managed-wallpaper-grant; do
+         desktop-wallpaper-grant-test managed-wallpaper-grant lock-wallpaper-retry; do
     git -C plasma-workspace apply "$repo/patches/plasma-workspace-6.8.3-$p.patch"
 done
 for p in lock-wallpaper private-lock-wallpaper plasma-lock-wallpaper-test \

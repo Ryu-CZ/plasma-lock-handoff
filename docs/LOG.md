@@ -8,6 +8,23 @@ Dated results and dropped designs, newest first. Current state is in the
   [real-shell scenarios](../DEVELOPMENT.md#real-plasma-publisher-headless), run
   in a solid color and a Next image variant.
 
+## 2026-11-28
+
+### VM guest flakes: leftover processes and a missed grab
+
+Maintenance ran the gating tests 32 times in its VM guest (lock pin
+`6919e80`, software GL, `/dev/udmabuf` only). 6 failed:
+
+| Failure | Runs | Cause | Change |
+|---|---|---|---|
+| `rm: cannot remove …/tmp.XXXX: Directory not empty` after all 7 scenarios passed | 4 | Each scenario's greeter, plasmashell and activated services outlived it and kept writing into the temp dir. The next scenario's log starts with "The Wayland connection broke" from them. | `test-integration.sh` runs each test command in its own process group and kills what is left, also on SIGTERM. |
+| late-grant: `framePixel(0)` invalid (lockscreen.cpp:1027) | 1 | Likely: `publishLockWallpaper()` skipped the grab because the window was not exposed yet, and nothing retried. No "would have passed" note, so no frame within 15 s. Untested | New `plasma-workspace-6.8.3-lock-wallpaper-retry`: retry every 250 ms for up to 10 s, and log the reason. |
+| mixed-scale: `cachedLockWallpaper` 0x0 (lockscreen.cpp:928), old pin | 1 | Same as late-grant. Both were colour runs, which have no later "loading finished" signal to reschedule | Same |
+| protocol: `setupWaylandConnection(Seat)` false (lockscreen.cpp:246) | 1 | Unknown. KWin test harness setup | None yet. Recheck after the leftover fix |
+
+Both changes compile with the `d6abdc25` flags, and the full stacks apply in
+order. Not yet rerun in the guest.
+
 ## 2026-11-27
 
 ### Test race: shell window before the greeter
