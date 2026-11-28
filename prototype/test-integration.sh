@@ -43,8 +43,10 @@ fi
 group=
 stop_group() {
     [[ -n $group ]] || return 0
-    if pgrep -g "$group" >/dev/null; then
-        echo "Stopping leftover test processes:" $(pgrep -l -g "$group" | awk '{print $2}') >&2
+    local names
+    names=$(pgrep -l -g "$group" | awk '{print $2}' | tr '\n' ' ')
+    if [[ -n $names ]]; then
+        echo "Stopping leftover test processes: ${names% }" >&2
         kill -TERM -- "-$group" 2>/dev/null || :
         for _ in {1..10}; do pgrep -g "$group" >/dev/null || break; sleep 0.2; done
         kill -KILL -- "-$group" 2>/dev/null || :
