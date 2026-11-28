@@ -8,6 +8,22 @@ Dated results and dropped designs, newest first. Current state is in the
   [real-shell scenarios](../DEVELOPMENT.md#real-plasma-publisher-headless), run
   in a solid color and a Next image variant.
 
+## 2026-11-29
+
+### VM guest rerun with `0ed81d4`
+
+85 test runs (1 full build `2a6e278e` and 13 rounds), same guest settings:
+80 passed.
+- "Directory not empty": 0. Leftover stop logged in 387 of 389 scenarios,
+  usually kactivitymanagerd, the greeter and 2 workers.
+- Frame failures (928, 1027): 0. The grab retry never fired (0 "Lock
+  wallpaper for" lines), so it is unproven. The leftover load was the more
+  likely cause. The retry stays as a safety net.
+- `setupWaylandConnection(Seat)` (lockscreen.cpp:246): 5. Each run took about
+  5.2 s, one 5 s `QSignalSpy::wait()` in KWin's test helper. The first wait
+  needs no server work, so likely CPU starvation: the VM ran at
+  `CPUWeight=idle` on the host. Rerun at normal weight pending.
+
 ## 2026-11-28
 
 ### VM guest flakes: leftover processes and a missed grab
