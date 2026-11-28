@@ -36,8 +36,36 @@ if [[ -n "${LOCK_TEST_SHELL_PACKAGE:-}" ]]; then
     test -r "$LOCK_TEST_SHELL_PACKAGE/contents/lockscreen/LockScreen.qml"
 fi
 
+# Run one test command under timeout, which puts it in its own process group.
+# Afterwards kill whatever that group left running (greeter, plasmashell,
+# activated services), so leftovers cannot load the next run or keep writing
+# into $tmp while it is removed.
+group=
+stop_group() {
+    [[ -n $group ]] || return 0
+    if pgrep -g "$group" >/dev/null; then
+        echo "Stopping leftover test processes:" $(pgrep -l -g "$group" | awk '{print $2}') >&2
+        kill -TERM -- "-$group" 2>/dev/null || :
+        for _ in {1..10}; do pgrep -g "$group" >/dev/null || break; sleep 0.2; done
+        kill -KILL -- "-$group" 2>/dev/null || :
+        for _ in {1..10}; do pgrep -g "$group" >/dev/null || break; sleep 0.2; done
+    fi
+    group=
+}
+run_grouped() {
+    local status=0
+    timeout -k 3 "$@" &
+    group=$!
+    wait "$group" || status=$?
+    stop_group
+    return "$status"
+}
+
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'stop_group; rm -rf -- "$tmp"' EXIT
+# An outer timeout signals only its own process group; clean up ours too.
+trap 'exit 143' TERM
+trap 'exit 130' INT
 mkdir -m 700 "$tmp"/{runtime,config,cache,data,state,services}
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config"
 export XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state"
@@ -74,7 +102,7 @@ if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
         KWIN_EXPERIMENTAL_MANAGED_LOCK_WALLPAPER="$managed" \
         HOME="$session" XDG_RUNTIME_DIR="$session/runtime" XDG_CONFIG_HOME="$session/config" \
             XDG_CACHE_HOME="$session/cache" XDG_DATA_HOME="$session/data" XDG_STATE_HOME="$session/state" \
-            QT_QPA_PLATFORM=offscreen timeout -k 3 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \
+            QT_QPA_PLATFORM=offscreen run_grouped 45 dbus-run-session --config-file="$tmp/dbus.conf" -- \
             env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL -u PLASMA_EXPERIMENTAL_LOCK_WALLPAPER -u KWIN_LOCK_TEST_CAPTURE_DIR \
             LOCK_TEST_PRIVATE_PLASMASHELL="$KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL" \
             LOCK_TEST_PRIVATE_SCENARIO="$scenario" \
@@ -83,7 +111,7 @@ if [[ "${LOCK_TEST_PRIVATE:-0}" == 1 ]]; then
     exit
 fi
 
-timeout -k 3 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL \
+run_grouped 25 dbus-run-session -- env -u KWIN_EXPERIMENTAL_LOCK_WALLPAPER_SHELL \
     "$kwin_bin/testLockScreen" testWallpaperHandoff testWallpaperInvalidatedOnResize \
     testPrivateWallpaperProducer testKeyboard testStackingOrder
 
@@ -137,7 +165,7 @@ exit 1
 EOF
 chmod +x "$tmp/session"
 
-timeout -k 3 30 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
+run_grouped 30 dbus-run-session --config-file="$tmp/dbus.conf" -- "$kwin_bin/kwin_wayland" \
     "${backend[@]}" --socket lock-wallpaper-smoke --width 800 --height 600 --output-count 2 \
     --no-kactivities --exit-with-session "$tmp/session" >"$HANDOFF_LOG" 2>&1 || {
     tail -45 "$HANDOFF_LOG" >&2
