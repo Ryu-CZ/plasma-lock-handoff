@@ -22,7 +22,12 @@ Dated results and dropped designs, newest first. Current state is in the
 - `setupWaylandConnection(Seat)` (lockscreen.cpp:246): 5. Each run took about
   5.2 s, one 5 s `QSignalSpy::wait()` in KWin's test helper. The first wait
   needs no server work, so likely CPU starvation: the VM ran at
-  `CPUWeight=idle` on the host. Rerun at normal weight pending.
+  `CPUWeight=idle` on the host.
+- Rerun of the same 13 rounds on `2a6e278e` with the host unit at normal
+  weight: 78 of 78 passed, 0 at line 246 (idle weight: 4 of 78 in the same
+  rounds). Fisher p ≈ 0.12, so suggestive, not proof. Guest CPU steal was not
+  recorded. Decision: the package builds at idle weight and runs the gating
+  tests at normal weight, with one retry.
 
 ## 2026-11-28
 
