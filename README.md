@@ -1,5 +1,7 @@
 # Plasma lock wallpaper handoff
 
+> **Moved.** The patches from this repo now live in [plasma-handoff](https://github.com/Ryu-CZ/plasma-handoff), the product repo. This repo keeps the research history and dated results.
+
 Lock the screen without a black flash. KWin keeps a private copy of each
 monitor's desktop wallpaper, made by plasmashell. When the session locks, KWin
 draws that copy **under** a transparent lock screen at once, so the wallpaper
